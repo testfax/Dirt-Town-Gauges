@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -13,12 +14,42 @@ OUTPUT = ROOT / "build"
 PREFIX = "mods/BucketAngle/"
 
 
-def run_tests(compiler):
+def map_game(path, output):
+    """Reconstruct the preferred PE image for the offline C++ checks."""
+    raw = path.read_bytes()
+    if len(raw) < 64 or raw[:2] != b"MZ":
+        raise SystemExit("Expected a Windows executable")
+    pe, = struct.unpack_from("<I", raw, 60)
+    if pe + 264 > len(raw) or raw[pe:pe + 4] != b"PE\0\0":
+        raise SystemExit("Bad PE header")
+    count, = struct.unpack_from("<H", raw, pe + 6)
+    opt, = struct.unpack_from("<H", raw, pe + 20)
+    size, headers = struct.unpack_from("<II", raw, pe + 80)
+    start = pe + 24 + opt
+    if not (1 <= count <= 96 and start + 40 * count <= headers <= min(size, len(raw))
+            and size <= 256 * 1024 * 1024):
+        raise SystemExit("Invalid image size or section table")
+    mapped = bytearray(size)
+    mapped[:headers] = raw[:headers]
+    for i in range(count):
+        rva, n, source = struct.unpack_from("<III", raw, start + i * 40 + 12)
+        if n and (rva < headers or rva + n > size or source + n > len(raw)):
+            raise SystemExit("Section outside image")
+        mapped[rva:rva+n] = raw[source:source+n]
+    output.write_bytes(mapped)
+
+
+def run_tests(compiler, games):
     with tempfile.TemporaryDirectory() as folder:
         exe = Path(folder) / ("tests.exe" if os.name == "nt" else "tests")
         subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
                         str(SRC / "tests.cpp"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
+        for path in games:
+            print("Checking", path, flush=True)
+            mapped = Path(folder) / "game.bin"
+            map_game(path, mapped)
+            subprocess.run([str(exe), str(mapped)], check=True)
 
 
 def build(zig, sdk):
@@ -27,15 +58,17 @@ def build(zig, sdk):
         raise SystemExit(f"Set --sdk to the folder containing modloader.h. Missing {header}")
     OUTPUT.mkdir(exist_ok=True)
     dll = OUTPUT / "BucketAngle.dll"
+    resource = OUTPUT / "version.res"
+    subprocess.run([zig, "rc", "--", str(SRC / "version.rc"), str(resource)], check=True)
     subprocess.run([zig, "cc", "-target", "x86_64-windows-gnu", "-std=c++17",
                     "-Wall", "-Wextra", "-Werror", "-shared", "-O2", "-s",
                     "-fms-extensions", "-fno-rtti", "-I", str(sdk),
-                    str(SRC / "BucketAngle.cpp"), "-o", str(dll)], check=True)
+                    str(SRC / "BucketAngle.cpp"), str(resource), "-o", str(dll)], check=True)
     files = {"BucketAngle.dll": dll.read_bytes()}
     for file, target in [("mod.toml", "mod.toml"), ("docs/usage.txt", "README.txt")]:
         files[target] = (ROOT / file).read_text(encoding="utf-8").replace("\n", "\r\n").encode()
     for path in sorted(SRC.iterdir()):
-        if path.suffix in {".hpp", ".cpp"}:
+        if path.suffix in {".hpp", ".cpp", ".rc"}:
             files["docs/source/" + path.name] = path.read_bytes()
     archive = OUTPUT / "BucketAngle.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
@@ -55,13 +88,15 @@ def build(zig, sdk):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="Run standalone tests only")
+    parser.add_argument("--game", action="append", default=[], type=Path,
+                        help="Run offline compatibility tests against dirttown.exe (repeatable)")
     parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"), help="Host C++ compiler")
     parser.add_argument("--zig", default="zig", help="Zig executable")
     parser.add_argument("--sdk", type=Path, help="Directory containing modloader.h")
     args = parser.parse_args()
-    if args.test:
-        run_tests(args.cxx)
+    if args.test or args.game:
+        run_tests(args.cxx, args.game)
     elif args.sdk:
         build(args.zig, args.sdk.resolve())
     else:
-        parser.error("Choose --test or specify --sdk")
+        parser.error("Choose --test, --game or --sdk")

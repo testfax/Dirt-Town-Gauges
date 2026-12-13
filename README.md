@@ -2,7 +2,7 @@
 
 A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower dial shows attachment angle. The upper display shows payload in metric tonnes. Both gauges share a bracket on the upper-right side of the cab, leaving the center of the windshield clear.
 
-**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 1.3.3 · [Detailed controls and troubleshooting](docs/usage.txt)
+**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 2.0.0 · [Detailed controls and troubleshooting](docs/usage.txt)
 
 ![Gauge renders showing curl at +46 degrees, auto level at zero and dump at -55 degrees](docs/BucketAngle.png)
 
@@ -10,9 +10,9 @@ A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower d
 
 ## Installation
 
-This build targets the December 13, 2026 release of Dirt Town 0.2.0, Steam build `27345207` (game ID `3c3449b46d64`). It requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that supports that build.
+**Windows x64** requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that recognizes your game build. Version 2.0.0 checks compatibility when the game starts.
 
-1. Close Dirt Town and make sure Mod Loader 4.0.0 is installed.
+1. Close Dirt Town and install a compatible version of Mod Loader if needed.
 2. Place [BucketAngle.zip](downloads/BucketAngle.zip?raw=1) in the `mods` folder beside `dirttown.exe`. Replace the old ZIP and leave the new one intact. Move any extracted `BucketAngle` folder out of `mods` so the loader picks up the updated DLL and manifest.
 3. Start the game, enter a wheel loader and look up and right.
 
@@ -34,6 +34,23 @@ Reassign the shortcut under **Controls → Loader → Switches → Bucket Auto L
 - The payload display reads the game's loader load in **0.01 t** steps, excluding the attachment itself. An empty bucket shows **0.00 t**. Dashes indicate an absent attachment or an invalid or out-of-range reading. Loose objects on forks may not register.
 - The angle uses the attachment's forward axis. Custom tools can have an offset working edge. Contact and hydraulic limits can prevent a return to zero. In multiplayer, only the player simulating the loader can enable auto level.
 
+## After a game update
+
+Gauges 2.0.0 looks up game functions and vehicle fields once during startup. It checks call destinations, vehicle data, control bindings and the cab drawing format, then keeps the results in memory for the session. There is no background thread or per-frame scan.
+
+A changed Steam build ID alone no longer disables Gauges. Mod Loader still has to recognize the game and enable native plugins. Changes to game code or data structures can still require a Gauges update.
+
+Look for **BucketAngle** and **Startup discovery** in `mods/modloader.log`. The first line reports the game ID, scan time and which checks passed. The following lines report which features started.
+
+| If this check fails | What to expect |
+| --- | --- |
+| Payload or attachment type | Dashes for unavailable weight or a generic TOOL label. |
+| Hydraulic controls or local simulation | Auto level stays off. The cab gauges can still work. |
+| Native binding support | The mod uses its loader shortcut, Alt + L by default. |
+| F1 list | The shortcut still works without the panel entry. |
+| Cab rendering | The original mesh stays in place. Auto level can still work. |
+| Shared wheel loader layout | Gauges installs no hooks. |
+
 ## Building from source
 
 Use Python 3.9 or newer, Zig 0.17.1 and the [Mod Loader 4.0.0 SDK](https://github.com/veilednet/DirtTownModLoader/tree/v4.0.0/sdk) (API 5). Supply the folder containing `modloader.h`. The SDK and game files are separate dependencies.
@@ -50,8 +67,16 @@ To run the standalone tests with a C++17 compiler, use the following command. Pa
 python build.py --test
 ```
 
-The tests cover mounting, angle and payload calculations, binding registration, manual override and simulated hydraulic motion. All ten hook targets were checked against the December 13 executable. Live rendering, controls and multiplayer remain unverified.
+To check a game executable offline, supply its path. Repeat `--game` to compare multiple builds. The tests read each file into a temporary image without launching or changing the game.
+
+```sh
+python build.py --game path/to/dirttown.exe
+```
+
+The checks report all ten call sites, exercise conflicting and missing signatures, and test how individual features respond. The standalone tests cover cab mounting, payload calculations, binding registration, manual overrides and simulated hydraulics.
+
+Both the December 10 and December 13 builds of Dirt Town 0.2.0 (Steam `27290801` and `27345207`) passed offline checks. Live rendering, controls and multiplayer remain unverified.
 
 ## Download verification
 
-The SHA-256 of the packaged version 1.3.3 download is `7986673fb0fe658be9be68cf65b0533713bd15f97e8ad0d8d73c6187c53af46e`.
+The SHA-256 of the packaged version 2.0.0 download is `5ff1b7c439c76d616f20c485b3dcdad50fe51d357867441c8cdd383449897824`.
