@@ -1,7 +1,7 @@
 #pragma once
 #include "cab.hpp"
 namespace bucket {
-// Game draw records for 5c25db8fe242. Copy the rest of the record intact.
+// Game draw records for 3c3449b46d64. Copy the rest of the record intact.
 // The engine still does the perspective, occlusion, lighting and shadows.
 struct Pose {
     Vec x;float padX;

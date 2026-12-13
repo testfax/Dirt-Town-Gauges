@@ -3,25 +3,33 @@
 #include <string.h>
 
 namespace bucket {
+// Dirt Town 0.2.0, Steam build 27345207 (December 13).
 namespace dt020 {
-constexpr uintptr_t wheelLoader = 0x1dc3410;
-constexpr uintptr_t toolInterface = 0x1dc1378;
-constexpr uintptr_t attachment = 0x1008;
+constexpr uintptr_t wheelLoader = 0x1e44010;
+constexpr uintptr_t toolInterface = 0x1e41bd8;
+constexpr uintptr_t attachment = 0x1040;
 constexpr uintptr_t kind = 0x44;
-constexpr uintptr_t couplerPose = 0x10c0;
-constexpr uint32_t hydraulicCall=0x331703, hydraulicUpdate=0x32ff40;
-constexpr uint32_t activateBody=0x3f5290;
-constexpr uintptr_t frontBody=0x10e0,rearBody=0x10e4;
-constexpr uintptr_t orientation = 0x1260;
-// Native loader telemetry reads this float as load_kg. The game adds the
-// attachment's own mass separately when calculating hydraulic inertia.
-constexpr uintptr_t payloadKg = 0x1280;
-constexpr uintptr_t armVelocity = 0x1284;
-constexpr uintptr_t playerMode = 0x15b60;
-constexpr uint32_t meshReadCall = 0x86fe2a, readFile = 0x12c0cc0;
-constexpr uint32_t loaderDrawCall = 0x328bd4, drawParts = 0x327bb0;
-constexpr uint32_t coarseCall = 0xeab436, readCoarse = 0x86f1e0;
-constexpr uint32_t allocate = 0x18e13e8, release = 0x18e13e0;
+constexpr uintptr_t couplerPose = 0x11a0;
+constexpr uint32_t hydraulicCall=0x35ae3b, hydraulicUpdate=0x3592f0;
+constexpr uint32_t activateBody=0x43d550;
+constexpr uintptr_t frontBody=0x11c0,rearBody=0x11c4;
+constexpr uintptr_t orientation = 0x1340;
+// Payload now lives next to the attachment. The game adds the empty
+// tool mass separately when calculating hydraulic inertia.
+constexpr uintptr_t payloadKg = 0x1048;
+constexpr uintptr_t armAngle=0x1354, tiltAngle=0x1358, armVelocity=0x1360;
+constexpr uintptr_t hold=0x5bc, floatMode=0xccc;
+constexpr uintptr_t specification=0x11b0, hydraulics=0x1520;
+// Coupling state moved onto the machine. Joint and target fields below
+// are offsets into the object referenced by the hydraulics pointer.
+constexpr uintptr_t couplingSteps=0x10d8;
+constexpr uintptr_t hingeJoint=0x10, sphericalJoint=0x18;
+constexpr uintptr_t hingeTarget=0x74, sphericalTarget=0x4c;
+constexpr uintptr_t playerMode = 0x154f0;
+constexpr uint32_t meshReadCall = 0x8d77ea, readFile = 0x1336200;
+constexpr uint32_t loaderDrawCall = 0x35d699, drawParts = 0x35c670;
+constexpr uint32_t coarseCall = 0xf15626, readCoarse = 0x8d6ba0;
+constexpr uint32_t allocate = 0x19563e8, release = 0x19563e0;
 }
 template<typename T> inline T read(uintptr_t p) {
     T result;
@@ -93,7 +101,7 @@ inline float correction(uintptr_t game,uintptr_t m,float lift,float tilt,float p
     uintptr_t tool=read<uintptr_t>(m+dt020::attachment);
     bool returning=initial && initial->step(tool,tilt,dt);
     if(!tool || tilt!=0.f || !(power>0.f) ||
-       read<uint8_t>(m+0x5bc) || read<uint8_t>(m+0xcb8)){
+       read<uint8_t>(m+dt020::hold) || read<uint8_t>(m+dt020::floatMode)){
         if(initial)initial->stop();
         return tilt;
     }
@@ -102,15 +110,15 @@ inline float correction(uintptr_t game,uintptr_t m,float lift,float tilt,float p
         float speed=fabsf(read<float>(m+dt020::armVelocity));
         if(!(fabsf(lift)>.01f && speed>.00025f && speed<100.f))return tilt;
     }
-    auto spec=read<uintptr_t>(m+0x10d0), ram=read<uintptr_t>(m+0x1440);
+    auto spec=read<uintptr_t>(m+dt020::specification), ram=read<uintptr_t>(m+dt020::hydraulics);
     if(!spec || !ram){if(initial)initial->stop();return tilt;}
-    bool spherical=read<uintptr_t>(ram+0x20)!=0;
-    if(!spherical && (!read<uintptr_t>(ram+0x10)||read<int>(ram+0x30)>0)){
+    bool spherical=read<uintptr_t>(ram+dt020::sphericalJoint)!=0;
+    if(!spherical && (!read<uintptr_t>(ram+dt020::hingeJoint)||read<int>(m+dt020::couplingSteps)>0)){
         if(initial)initial->stop();
         return tilt;
     }
     if(!returning){
-        float arm=read<float>(m+0x1274);
+        float arm=read<float>(m+dt020::armAngle);
         float lo=read<float>(spec+0x854)*rad,hi=read<float>(spec+0x858)*rad;
         if(!(hi>lo && (lift>0?arm<hi-.0002f:arm>lo+.0002f)))return tilt;
     }
@@ -120,7 +128,7 @@ inline float correction(uintptr_t game,uintptr_t m,float lift,float tilt,float p
         return tilt;
     }
     float rate=read<float>(spec+0x874)*power;
-    float actual=read<float>(m+0x1278),target=read<float>(ram+(spherical?0x64:0x8c));
+    float actual=read<float>(m+dt020::tiltAngle),target=read<float>(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget));
     if(returning)initial->progress(fabsf(degrees));
     // Wait for the real attachment and the hydraulic target to agree. A
     // brief pass through zero with more movement scheduled is not settled.

@@ -2,15 +2,15 @@
 #include "vehicle.hpp"
 
 namespace bucket::controls {
-// Dirt Town 0.2.0, build 5c25db8fe242. The menu, binding loader, reset and
+// Dirt Town 0.2.0, build 3c3449b46d64. The menu, binding loader, reset and
 // save paths share a registry. Both the regular getter and the autosave
 // path can construct bindings. They use the same first registry query.
-constexpr uint32_t initSite=0xcba9,getRegistry=0xa190;
-constexpr uint32_t menuSite=0x11e05fc,contextSite=0x87e549,getBindings=0x2d500;
-constexpr uint32_t defaultSite=0x23e32,parseSlot=0x75f0,parseSource=0x6410;
-constexpr uint32_t inputSite=0x8a3b5d,collectInputs=0x72fc0;
-constexpr uint32_t f1Site=0x125d844,f1Filter=0x7bc0;
-constexpr uint32_t getSlot=0x8350,keyMask=0xb5d0,padMask=0x106d0,readSource=0x4280;
+constexpr uint32_t initSite=0xcce9,getRegistry=0xa1d0;
+constexpr uint32_t menuSite=0x124bed0,contextSite=0x8e6189,getBindings=0x2c370;
+constexpr uint32_t defaultSite=0x22b72,parseSlot=0x7630,parseSource=0x6440;
+constexpr uint32_t inputSite=0x91408f,collectInputs=0x73e80;
+constexpr uint32_t f1Site=0x12d20d9,f1Filter=0x7c00;
+constexpr uint32_t getSlot=0x8390,keyMask=0xb710,padMask=0x10810,readSource=0x4280;
 constexpr uint8_t loaderContext=3, loaderScope=6;
 constexpr char name[]="loader.bucket_auto_level";
 constexpr char label[]="Bucket Auto Level";

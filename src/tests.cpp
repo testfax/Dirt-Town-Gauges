@@ -13,8 +13,9 @@ static Quat orientation(float tilt,float yaw) {
     return {sinf(a)*cosf(b),cosf(a)*sinf(b),-sinf(a)*sinf(b),cosf(a)*cosf(b)};
 }
 template<typename T>void writeAt(uintptr_t address,T val){memcpy((void*)address,&val,sizeof val);}
-static unsigned char sim[0x38000]{},machine[0x1460]{},part[0x50]{};
+static unsigned char sim[0x38000]{},machine[0x1540]{},part[0x50]{};
 void testMount();
+void testDisplay(uintptr_t game,uintptr_t m);
 
 namespace {
 int allocations,failAfter,releases;
@@ -144,10 +145,11 @@ int main(){
     writeAt(tool,game+dt020::toolInterface);
     assert(!sample(game,m,rd));
     writeAt(m+dt020::orientation,orientation(-14,118));
+    testDisplay(game,m);
     uintptr_t spec=site+0x4000,ram=site+0x7000;
-    writeAt(m+0x10d0,spec);
-    writeAt(m+0x1440,ram);
-    writeAt(ram+0x10,uintptr_t(1));
+    writeAt(m+dt020::specification,spec);
+    writeAt(m+dt020::hydraulics,ram);
+    writeAt(ram+dt020::hingeJoint,uintptr_t(1));
     writeAt(spec+0x854,-30.f);writeAt(spec+0x858,55.f);
     writeAt(spec+0x874,.8f);
     assert(correction(game,m,1,0,1,.016f)==0); // commanded but stationary
@@ -167,32 +169,41 @@ int main(){
     assert(correction(game,m,0,0,1,.016f)==0);
     assert(correction(game,m,1,0,0,.016f)==0);
     assert(correction(game,m,1,0,1,0)==0);
-    writeAt(ram+0x30,2);
+    // On the December 13 build 0x30 in the ram now holds inertia.
+    // A nonzero load alone must never suppress auto level.
+    writeAt(ram+0x30,1250.f);
+    assert(correction(game,m,1,0,1,.016f)<0.f);
+    writeAt(m+dt020::couplingSteps,2);
     assert(correction(game,m,1,0,1,.016f)==0);
-    writeAt(ram+0x30,0);
-    for(unsigned off:{0x5bc,0xcb8}){
+    ReturnToZero coupling{tool,0};
+    assert(correction(game,m,0,0,1,.016f,&coupling)==0 && !coupling.tool);
+    writeAt(m+dt020::couplingSteps,0);
+    writeAt(ram+dt020::hingeJoint,uintptr_t(0));
+    assert(correction(game,m,1,0,1,.016f)==0);
+    writeAt(ram+dt020::hingeJoint,uintptr_t(1));
+    for(auto off:{dt020::hold,dt020::floatMode}){
         writeAt(m+off,uint8_t(1));assert(correction(game,m,1,0,1,.016f)==0);
         writeAt(m+off,uint8_t(0));
     }
     for(float limit:{-30.f,55.f}){
-        writeAt(m+0x1274,limit*rad);
+        writeAt(m+dt020::armAngle,limit*rad);
         float lift=limit>0?1.f:-1.f;
         assert(correction(game,m,lift,0,1,.016f)==0);
         assert(correction(game,m,-lift,0,1,.016f)<0);
     }
-    writeAt(m+0x1274,0.f);
+    writeAt(m+dt020::armAngle,0.f);
     // Enabling auto level at rest must work even at either lift limit.
     int cases=0;
     for(int spherical:{0,1})for(int hz:{30,60,120,240})
     for(float power:{1.f,.2f})for(float arm:{-30.f,0.f,55.f})for(float start:{-46.f,-5.f,-.3f,0.f,.3f,5.f,55.f}){
-        writeAt(ram+0x20,uintptr_t(spherical));
-        writeAt(m+0x1274,arm*rad);
+        writeAt(ram+dt020::sphericalJoint,uintptr_t(spherical));
+        writeAt(m+dt020::armAngle,arm*rad);
         writeAt(m+dt020::armVelocity,0.f);
         float dt=1.f/hz,target=.08f,actual=target;
         ReturnToZero initial{tool,0};
         for(int i=0;i<hz*(power<1?8:3);i++){
-            writeAt(m+0x1278,actual);
-            writeAt(ram+(spherical?0x64:0x8c),target);
+            writeAt(m+dt020::tiltAngle,actual);
+            writeAt(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget),target);
             writeAt(m+dt020::orientation,orientation(start-(actual-.08f)/rad,60));
             float u=correction(game,m,0,0,power,dt,&initial);
             assert(fabsf(u)<=1.f && u*start>=0);
@@ -206,7 +217,7 @@ int main(){
         assert(correction(game,m,0,0,1,dt,&initial)==0);
         cases++;
     }
-    for(unsigned off:{0x5bc,0xcb8}){
+    for(auto off:{dt020::hold,dt020::floatMode}){
         ReturnToZero initial{tool,0};
         writeAt(m+off,uint8_t(1));
         assert(correction(game,m,0,0,1,.016f,&initial)==0 && !initial.tool);
@@ -223,13 +234,13 @@ int main(){
     // Both hydraulic arrangements. Simulate actuator lag at several tick rates.
     for(int spherical:{0,1})for(int hz:{30,60,120,240})for(float lift:{1.f,-1.f})
     for(float start:{-32.f,-2.f,0.f,2.f,32.f}){
-        writeAt(ram+0x20,uintptr_t(spherical));
+        writeAt(ram+dt020::sphericalJoint,uintptr_t(spherical));
         float dt=1.f/hz,target=0.f,actual=0.f;
         for(int i=0;i<hz*2;i++){
-            writeAt(m+0x1274,lift*.2f*i*dt);
+            writeAt(m+dt020::armAngle,lift*.2f*i*dt);
             writeAt(m+dt020::armVelocity,lift*.2f);
-            writeAt(m+0x1278,actual);
-            writeAt(ram+(spherical?0x64:0x8c),target);
+            writeAt(m+dt020::tiltAngle,actual);
+            writeAt(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget),target);
             writeAt(m+dt020::orientation,orientation(start-actual/rad,60));
             float u=correction(game,m,lift,0,1,dt);
             assert(fabsf(u)<=1.f && u*start>=0);
@@ -246,6 +257,33 @@ int main(){
 }
 static Dial dial;
 static Item items[Count+2];
+void testDisplay(uintptr_t game,uintptr_t m){
+    LivePart part{};
+    part.name=podName;
+    part.len=sizeof(podName)-1;
+    uint8_t ranges[44*Count]{};
+    LiveMesh mesh{&part,&part+1,&part+1,ranges,ranges+sizeof ranges,ranges+sizeof ranges};
+    auto render=[&](){
+        for(unsigned i=0;i<Count;i++)items[i].range=i;
+        ItemList list{items,items+Count,items+Count};
+        assert(display(game,m,&mesh,&list,0,false));
+        return list.end;
+    };
+    // Feed the December 13 machine layout through the whole draw path.
+    // A stale value at the old location must not become a payload reading.
+    writeAt(m+0x1280,9990.f);
+    writeAt(m+0x1048,12340.f);
+    auto end=render();
+    assert(end[-5].range==LoadDot);
+    for(int i=1;i<=4;i++)assert(end[i-5].range==Load+unsigned(i));
+    auto tool=read<uintptr_t>(m+dt020::attachment);
+    writeAt(m+dt020::attachment,uintptr_t(0));
+    assert(render()[-1].range==LoadMissing);
+    writeAt(m+dt020::attachment,tool);
+    writeAt(m+dt020::payloadKg,0.f);
+    assert(render()[-1].range==Load);
+    puts("PASS. Loader display with 12.34 t, empty coupler and zero load.");
+}
 static std::vector<uint8_t> fixture(int version,float dir,bool metal,bool glass){
     std::vector<uint8_t> bytes(2048);
     auto p=bytes.data();

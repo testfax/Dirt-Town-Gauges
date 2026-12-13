@@ -245,26 +245,35 @@ void drawLoader(uintptr_t spec,const LiveMesh* mesh,uint32_t model,uintptr_t fra
             ml->Log(MOD,"First 3D cab instrument submitted with the wheel loader.");
     } __except(EXCEPTION_EXECUTE_HANDLER){arm(0);}
 }
+bool calls(uint32_t site,uint32_t target){
+    return read<uint8_t>(game+site)==0xe8 &&
+           game+site+5+read<int32_t>(game+site+1)==game+target;
+}
 bool matches(){
-    static const unsigned char pose[]={0xc5,0xf8,0x10,0x9b,0x60,0x12,0x00,0x00};
-    static const unsigned char memory[]={0xff,0x25,0x1a,0x2c,0x85,0,0x90,0x90,0xff,0x25,0x1a,0x2c,0x85,0};
-    static const unsigned char payload[]={0xc5,0x7a,0x10,0x86,0x80,0x12,0,0};
+    // Check the native reads and writes that identify this loader layout.
+    // HookCall separately validates each call it installs and supports chaining.
+    static const unsigned char memory[]={0xff,0x25,0x42,0x4c,0x86,0,0x90,0x90,0xff,0x25,0x42,0x4c,0x86,0};
+    static const unsigned char pose[]={0xc5,0xf8,0x10,0x83,0x40,0x13,0,0};
+    static const unsigned char payload[]={0xc5,0xfa,0x58,0x83,0x48,0x10,0,0};
+    static const unsigned char velocity[]={0xc5,0xfa,0x11,0x83,0x60,0x13,0,0};
+    static const unsigned char coupling[]={0x8b,0x93,0xd8,0x10,0,0};
     return !memcmp(ml->game+dt020::release,memory,sizeof memory)
-        && !memcmp(ml->game+0x10cd008,payload,sizeof payload)
-        && read<uint8_t>(game+0x3316b7)==0xe8 && read<int32_t>(game+0x3316b8)==int(dt020::activateBody-0x3316bc)
-        && read<uint8_t>(game+0x3316cb)==0xe8 && read<int32_t>(game+0x3316cc)==int(dt020::activateBody-0x3316d0)
-        && !memcmp(ml->game+0x3314ec,pose,sizeof pose)
-        && read<uintptr_t>(game+dt020::wheelLoader+0x18)==game+0x330f30
-        && read<uintptr_t>(game+dt020::wheelLoader+0x1e0)==game+0x32b030
-        && read<uintptr_t>(game+dt020::toolInterface+0x70)==game+0x1b92320;
+        && !memcmp(ml->game+0x35ac9f,pose,sizeof pose)
+        && !memcmp(ml->game+0x3594ba,payload,sizeof payload)
+        && !memcmp(ml->game+0x34fd6c,velocity,sizeof velocity)
+        && !memcmp(ml->game+0x359754,coupling,sizeof coupling)
+        && calls(0x35adeb,dt020::activateBody) && calls(0x35adff,dt020::activateBody)
+        && read<uintptr_t>(game+dt020::wheelLoader+0x18)==game+0x35a560
+        && read<uintptr_t>(game+dt020::wheelLoader+0x210)==game+0x35fb30
+        && read<uintptr_t>(game+dt020::toolInterface+0xc0)==game+0x1c09400;
 }
 }
 extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID){
     if(reason!=DLL_PROCESS_ATTACH)return TRUE;
     ml=MLBind();
     if(!ml||ml->version<5)return TRUE;
-    if(!ml->engine||!ml->game||!ml->game_id||strcmp(ml->game_id,"5c25db8fe242")){
-        ml->Log(MOD,"This mod requires Dirt Town 0.2.0 build 5c25db8fe242.");
+    if(!ml->engine||!ml->game||!ml->game_id||strcmp(ml->game_id,"3c3449b46d64")){
+        ml->Log(MOD,"This mod requires Dirt Town 0.2.0 build 3c3449b46d64.");
         return TRUE;
     }
     game=(uintptr_t)ml->game;
@@ -294,7 +303,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID){
         bool f1=poll && ml->HookCall(MOD,controls::f1Site,controls::f1Filter,
                                     (void*)includeF1Control,&oldF1Filter) && oldF1Filter;
         ml->Log(MOD,"Bucket Auto Level hooks: init=%d menu=%d context=%d input=%d F1=%d.",init,menu,context,poll,f1);
-        ml->Log(MOD,"v1.3.2 overhead mount %s. Auto level %s.",
+        ml->Log(MOD,"v1.3.3 overhead mount %s. Auto level %s.",
                 roof?"ready":"unavailable",ready?"available, initially off":"unavailable");
     } __except(EXCEPTION_EXECUTE_HANDLER){arm(0);ml->Log(MOD,"Could not initialize the cab instrument.");}
     return TRUE;
