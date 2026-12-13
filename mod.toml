@@ -1,5 +1,5 @@
 name = "Bucket Angle"
-version = "2.0.0"
+version = "2.0.1"
 loader = "4.0.0"
 game = ["any"]
 needs = ["BucketAngle.dll"]

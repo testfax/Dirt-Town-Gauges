@@ -2,7 +2,7 @@
 
 A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower dial shows attachment angle. The upper display shows payload in metric tonnes. Both gauges share a bracket on the upper-right side of the cab, leaving the center of the windshield clear.
 
-**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 2.0.0 · [Detailed controls and troubleshooting](docs/usage.txt)
+**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 2.0.1 · [Detailed controls and troubleshooting](docs/usage.txt)
 
 ![Gauge renders showing curl at +46 degrees, auto level at zero and dump at -55 degrees](docs/BucketAngle.png)
 
@@ -10,7 +10,7 @@ A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower d
 
 ## Installation
 
-**Windows x64** requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that recognizes your game build. Version 2.0.0 checks compatibility when the game starts.
+**Windows x64** requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that recognizes your game build. Version 2.0.1 checks compatibility when the game starts.
 
 1. Close Dirt Town and install a compatible version of Mod Loader if needed.
 2. Place [BucketAngle.zip](downloads/BucketAngle.zip?raw=1) in the `mods` folder beside `dirttown.exe`. Replace the old ZIP and leave the new one intact. Move any extracted `BucketAngle` folder out of `mods` so the loader picks up the updated DLL and manifest.
@@ -36,11 +36,17 @@ Reassign the shortcut under **Controls → Loader → Switches → Bucket Auto L
 
 ## After a game update
 
-Gauges 2.0.0 looks up game functions and vehicle fields once during startup. It checks call destinations, vehicle data, control bindings and the cab drawing format, then keeps the results in memory for the session. There is no background thread or per-frame scan.
+Gauges 2.0.1 looks up game functions and vehicle fields once during startup. It checks call destinations, vehicle data, control bindings and the cab drawing format, then keeps the results in memory for the session. There is no background thread or per-frame scan.
 
 A changed Steam build ID alone no longer disables Gauges. Mod Loader still has to recognize the game and enable native plugins. Changes to game code or data structures can still require a Gauges update.
 
-Look for **BucketAngle** and **Startup discovery** in `mods/modloader.log`. The first line reports the game ID, scan time and which checks passed. The following lines report which features started.
+Version 2.0.1 fixes missing gauges when other mods override files. Mod Loader 4.0.0 installs its file reader before Gauges starts. Gauges recognizes that reader and continues to load the model through it, preserving overrides.
+
+Look for **BucketAngle** in `mods/modloader.log`. Check these messages in order.
+
+1. `Cab=1` means the cab checks passed. The next line shows `reader=Mod Loader` when the loader handles file overrides or `reader=game` for the original reader.
+2. `Cab hooks ready` confirms that the mod installed all three cab hooks.
+3. `Mounted overhead instrument` means the mod fitted the gauges to the model. The first time the game draws the instrument, look for `First 3D cab instrument submitted`.
 
 | If this check fails | What to expect |
 | --- | --- |
@@ -75,8 +81,8 @@ python build.py --game path/to/dirttown.exe
 
 The checks report all ten call sites, exercise conflicting and missing signatures, and test how individual features respond. The standalone tests cover cab mounting, payload calculations, binding registration, manual overrides and simulated hydraulics.
 
-Both the December 10 and December 13 builds of Dirt Town 0.2.0 (Steam `27290801` and `27345207`) passed offline checks. Live rendering, controls and multiplayer remain unverified.
+Both the December 10 and December 13 builds of Dirt Town 0.2.0 (Steam `27290801` and `27345207`) passed offline checks with the original reader and a simulated Mod Loader 4 file override. Live rendering, controls and multiplayer remain unverified.
 
 ## Download verification
 
-The SHA-256 of the packaged version 2.0.0 download is `5ff1b7c439c76d616f20c485b3dcdad50fe51d357867441c8cdd383449897824`.
+The SHA-256 of the packaged version 2.0.1 download is `7d724731c5c0413326a737c29480ba7e523c6504d1b35a4234c70297d3f5f679`.
