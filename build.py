@@ -40,7 +40,11 @@ def build(zig, sdk):
     archive = OUTPUT / "BucketAngle.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for name, data in sorted(files.items()):
-            out.writestr(PREFIX + name, data)
+            # Keep rebuilds of this release independent of the local clock.
+            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 13, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            out.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(archive) as check:
         if check.testzip() or any(check.read(PREFIX + key) != val for key, val in files.items()):
             raise SystemExit("Archive verification failed")

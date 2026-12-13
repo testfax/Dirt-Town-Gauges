@@ -2,7 +2,7 @@
 
 A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower dial shows attachment angle. The upper display shows payload in metric tonnes. Both gauges share a bracket on the upper-right side of the cab, leaving the center of the windshield clear.
 
-**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 1.3.2 · [Detailed controls and troubleshooting](docs/usage.txt)
+**[Download BucketAngle.zip for Windows x64](downloads/BucketAngle.zip?raw=1)** · Version 1.3.3 · [Detailed controls and troubleshooting](docs/usage.txt)
 
 ![Gauge renders showing curl at +46 degrees, auto level at zero and dump at -55 degrees](docs/BucketAngle.png)
 
@@ -10,10 +10,10 @@ A pair of cab-mounted instruments for the wheel loader in Dirt Town. The lower d
 
 ## Installation
 
-This build targets Dirt Town 0.2.0, Steam build `27290801` (game ID `5c25db8fe242`). It requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 2.4.0 or a later version that supports that build.
+This build targets the December 13, 2026 release of Dirt Town 0.2.0, Steam build `27345207` (game ID `3c3449b46d64`). It requires [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that supports that build.
 
-1. Close Dirt Town and install the mod loader.
-2. Place [BucketAngle.zip](downloads/BucketAngle.zip?raw=1) in the `mods` folder beside `dirttown.exe`. Leave the ZIP intact. Remove any older extracted copy of `mods/BucketAngle`.
+1. Close Dirt Town and make sure Mod Loader 4.0.0 is installed.
+2. Place [BucketAngle.zip](downloads/BucketAngle.zip?raw=1) in the `mods` folder beside `dirttown.exe`. Replace the old ZIP and leave the new one intact. Move any extracted `BucketAngle` folder out of `mods` so the loader picks up the updated DLL and manifest.
 3. Start the game, enter a wheel loader and look up and right.
 
 To uninstall, close the game and remove the ZIP. The mod fits the gauges when the cab model loads.
@@ -36,7 +36,7 @@ Reassign the shortcut under **Controls → Loader → Switches → Bucket Auto L
 
 ## Building from source
 
-Use Python 3.9 or newer, Zig 0.17.1 and the mod loader API 5 SDK. Supply the folder containing `modloader.h`. The SDK and game files are separate dependencies.
+Use Python 3.9 or newer, Zig 0.17.1 and the [Mod Loader 4.0.0 SDK](https://github.com/veilednet/DirtTownModLoader/tree/v4.0.0/sdk) (API 5). Supply the folder containing `modloader.h`. The SDK and game files are separate dependencies.
 
 ```sh
 python build.py --sdk path/to/mods/mod_loader/sdk
@@ -50,8 +50,8 @@ To run the standalone tests with a C++17 compiler, use the following command. Pa
 python build.py --test
 ```
 
-The tests cover mounting, angle and payload calculations, binding registration, manual override and simulated hydraulic motion. The F1 list was checked offline with simulated inputs. Live gameplay with this build remains unverified.
+The tests cover mounting, angle and payload calculations, binding registration, manual override and simulated hydraulic motion. All ten hook targets were checked against the December 13 executable. Live rendering, controls and multiplayer remain unverified.
 
 ## Download verification
 
-The SHA-256 of the packaged version 1.3.2 download is `1ade358b1c99905cc6d23cf4e275a76f3af4c9888148ba956a518194c847fc8a`.
+The SHA-256 of the packaged version 1.3.3 download is `7986673fb0fe658be9be68cf65b0533713bd15f97e8ad0d8d73c6187c53af46e`.
