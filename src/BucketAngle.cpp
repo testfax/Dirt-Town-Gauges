@@ -184,7 +184,7 @@ void tick(uintptr_t site){
 // The game's private file buffer uses the 64-bit libstdc++ string layout.
 // Use the same CRT allocator as the game's string operator new and delete.
 struct Buffer { uint8_t* data;size_t size;size_t capacity;uintptr_t unused; };
-using ReadMesh=bool(*)(const void*,Buffer*);
+using ReadMesh=uintptr_t(*)(const void*,Buffer*);
 using DrawLoader=void(*)(uintptr_t,const LiveMesh*,uint32_t,uintptr_t,uintptr_t,uintptr_t,ItemList*);
 using ReadCoarse=bool(*)(const void*,uint64_t,LiveMesh*,void*);
 void *oldReader=nullptr,*oldDraw=nullptr,*oldCoarse=nullptr;
@@ -209,9 +209,10 @@ void modify(Buffer& file){
     ml->Log(MOD,"Mounted overhead instrument on %s at %.3f %.3f %.3f m.",
             mount.metal?"roof":"cab volume",double(mount.roof.x),double(mount.roof.y),double(mount.roof.z));
 }
-bool loadMesh(const void* path,Buffer* out){
-    bool result=((ReadMesh)oldReader)(path,out);
-    if(result && out){
+uintptr_t loadMesh(const void* path,Buffer* out){
+    // Mod Loader forwards the full return register. The game tests AL.
+    uintptr_t result=((ReadMesh)oldReader)(path,out);
+    if((result&0xff) && out){
         __try {modify(*out);}
         __except(EXCEPTION_EXECUTE_HANDLER){ml->Log(MOD,"Unable to fit the overhead gauge to this model.");}
     }
@@ -245,6 +246,17 @@ void drawLoader(uintptr_t spec,const LiveMesh* mesh,uint32_t model,uintptr_t fra
             ml->Log(MOD,"First 3D cab instrument submitted with the wheel loader.");
     } __except(EXCEPTION_EXECUTE_HANDLER){arm(0);}
 }
+// Only recognize a redirected reader when the destination is executable
+// code in the same loaded DLL as the Mod Loader API. Never call it directly.
+bool loaderOwnsReader(uintptr_t address){
+    MEMORY_BASIC_INFORMATION api{},reader{};
+    if(!VirtualQuery((const void*)ml->HookCall,&api,sizeof api) ||
+       !VirtualQuery((const void*)address,&reader,sizeof reader))return false;
+    constexpr DWORD code=PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    return reader.State==MEM_COMMIT && reader.Type==MEM_IMAGE && api.AllocationBase &&
+           reader.AllocationBase==api.AllocationBase && !(reader.Protect&PAGE_GUARD) &&
+           (reader.Protect&code)!=0;
+}
 // All discovery happens here, before the first subscription or hook.
 // The module is already mapped and relocated by Windows.
 bool resolve(){
@@ -254,7 +266,7 @@ bool resolve(){
     const auto* nt=(const IMAGE_NT_HEADERS64*)(game+dos->e_lfanew);
     discovery::Image im{};
     if(!im.init(ml->game,nt->OptionalHeader.SizeOfImage,game))return false;
-    layout=discovery::discover(im);
+    layout=discovery::discover(im,loaderOwnsReader);
     if(layout.mallocIAT && layout.freeIAT){
         gameAlloc=read<controls::Alloc>(game+layout.mallocIAT);
         gameFree=read<controls::Free>(game+layout.freeIAT);
@@ -270,11 +282,14 @@ void start(){
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v2.0.0 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v2.0.1 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,
             layout.controls,layout.f1Site!=0);
+    ml->Log(MOD,"Cab checks: reader=%s draw=%d distance=%d heap=%d.",
+            layout.loaderReader?"Mod Loader":layout.readFile?"game":"unverified",
+            layout.drawParts!=0,layout.readCoarse!=0,gameAlloc && gameFree);
     if(!usable){
         ml->Log(MOD,"No compatible loader layout found. No hooks installed.");
         return;
@@ -285,7 +300,8 @@ void start(){
         install(layout.coarseCall,layout.readCoarse,loadCoarse,&oldCoarse) &&
         install(layout.loaderDrawCall,layout.drawParts,drawLoader,&oldDraw) &&
         install(layout.meshReadCall,layout.readFile,loadMesh,&oldReader);
-    if(!roof)ml->Log(MOD,"Cab instruments unavailable. Leaving the original mesh intact.");
+    if(roof)ml->Log(MOD,"Cab hooks ready. Waiting for the wheel loader model.");
+    else ml->Log(MOD,"Cab instruments unavailable. Leaving the original mesh intact.");
     if(roof && !layout.payloadKg)ml->Log(MOD,"Payload field unverified. Showing dashes.");
     bool ready=layout.autoLevel && ml->Session && ml->Simulator && ml->Controlled &&
         ml->Toast && ml->KeyPressed && ml->Subscribe && ml->Subscribe(MOD,ML_TICK,(void*)tick) &&

@@ -75,6 +75,29 @@ inline bool probe(const char* path){
         for(size_t j=0;j<i;j++)assert(sites[j]!=sites[i]);
         printf("%08x -> %08x\n",sites[i],targets[i]);
     }
+    // Model Mod Loader 4's file override on the private image. The address
+    // stands in for an executable function owned by the loader's DLL.
+    const uint8_t entry[19]={0xff,0x25,0,0,0,0,0x10,0x55,0x01,0x80,0x01,0,0,0,0x90,0x90,0x90,0x90,0x90};
+    auto isLoader=[](uintptr_t dest){return dest==0x180015510ULL;};
+    uint8_t stock[sizeof entry];
+    assert(!p.loaderReader && im.function(p.readFile).contains(p.readFile,sizeof entry+1));
+    memcpy(stock,data.data()+p.readFile,sizeof stock);
+    memcpy(data.data()+p.readFile,entry,sizeof entry);
+    auto redirected=discover(im,isLoader);
+    assert(redirected.instruments && redirected.loaderReader && redirected.readFile==p.readFile &&
+           redirected.meshReadCall==p.meshReadCall && redirected.drawParts==p.drawParts &&
+           redirected.readCoarse==p.readCoarse && redirected.payloadKg==p.payloadKg &&
+           redirected.autoLevel && redirected.controls && redirected.f1Site==p.f1Site);
+    assert(!discover(im).instruments);
+    for(uint32_t where:{p.readFile+6,p.readFile+14,p.readFile+19,p.meshReadCall+1}){
+        data.at(where)^=1;
+        auto rejected=discover(im,isLoader);
+        assert(!rejected.instruments && !rejected.loaderReader && rejected.autoLevel && rejected.controls);
+        data[where]^=1;
+    }
+    assert(!memcmp(data.data()+p.readFile,entry,sizeof entry));
+    memcpy(data.data()+p.readFile,stock,sizeof stock);
+    puts("PASS. Mod Loader 4 file overrides, Cab=1. Foreign and malformed readers rejected.");
     // Reject missing or redirected calls without taking unrelated features down.
     auto changed=[&](uint32_t where){
         auto saved=data.at(where);

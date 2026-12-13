@@ -51,6 +51,24 @@ inline bool hook(const Image& im,uint32_t site,uint32_t& call,uint32_t& dest,
     call=site;dest=t;
     return true;
 }
+using ReaderOwner=bool(*)(uintptr_t);
+// With file overrides, Mod Loader 4 installs its reader before native plugins.
+// The mesh call still points to the game entry. Keep that destination so the
+// loader continues to choose between the override and the original asset.
+inline void meshReader(const Image& im,uint32_t site,Profile& p,ReaderOwner ownedByLoader){
+    if(hook(im,site,p.meshReadCall,p.readFile,
+            "4157415641554154555756534881ec........488dbc24........4989cc488d742470"))return;
+    uint32_t t=im.target(site);
+    if(!ownedByLoader || !t || !im.function(site).contains(site,5))return;
+    auto fn=im.function(t);
+    // The loader replaces 19 bytes. Verify its entry format, the intact
+    // reader body immediately after it, and ownership of the destination.
+    if(!im.at(fn,t,"ff2500000000................9090909090") ||
+       !im.at(fn,t+19,"488dbc24800000004989cc488d7424704889d348897c2470c68424800000000048c744247800000000e8"))return;
+    auto handler=im.read<uintptr_t>(t+6);
+    if(!handler || !ownedByLoader(handler))return;
+    p.meshReadCall=site;p.readFile=t;p.loaderReader=true;
+}
 inline bool field(uint32_t v,uint32_t low,uint32_t high,uint32_t align=4){
     return v>=low && v<=high && v%align==0;
 }
@@ -196,7 +214,7 @@ inline bool stockRows(const Image& im){
     }
     return rows.get()!=0;
 }
-inline Profile discover(const Image& im){
+inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     Profile p{};
     enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,Count};
     constexpr char filter[]="4883ec588b416085c0780d31c04883c458c3";
@@ -227,7 +245,7 @@ inline Profile discover(const Image& im){
 
     p.mallocIAT=im.heapImport("malloc");p.freeIAT=im.heapImport("free");
     hook(im,hit(Coarse),p.coarseCall,p.readCoarse,"4157415641554154555756534881ecc8000000488d44246048894c2470");
-    hook(im,hit(Mesh),p.meshReadCall,p.readFile,"4157415641554154555756534881ec........488dbc24........4989cc488d742470");
+    meshReader(im,hit(Mesh),p,ownedByLoader);
     hook(im,hit(Draw),p.loaderDrawCall,p.drawParts,"4157415641554154555756534881ec........c5f811b424........c5f811bc24........488b32488b8424");
     p.instruments=drawLayout(im,p);
 
