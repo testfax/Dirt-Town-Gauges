@@ -1,4 +1,4 @@
-BUCKET ANGLE 1.3.2  |  DIRT TOWN
+BUCKET ANGLE 1.3.3  |  DIRT TOWN
 
 Open Controls, choose Loader from the dropdown and scroll to Switches.
 Select Bucket Auto Level below Respawn to assign a key, gamepad or joystick
@@ -39,13 +39,14 @@ readout stop at those limits. The limits affect only the display.
 The angle digits turn green within half a degree of level.
 
 INSTALL OR UPDATE
-Windows x64, Dirt Town 0.2.0, Steam build 27290801 (5c25db8fe242).
-Requires Dirt Town Mod Loader 2.4.0 or later supporting that build.
+Windows x64, Dirt Town 0.2.0, December 13, 2026.
+Steam build 27345207 (3c3449b46d64).
+Requires Dirt Town Mod Loader 4.0.0 or later supporting that build.
 https://github.com/veilednet/DirtTownModLoader/releases
 
 1. Close Dirt Town completely. The gauge is fitted when the model loads.
 2. Put BucketAngle.zip into the mods folder beside dirttown.exe. Replace
-   the previous zip. If you installed an extracted copy, move the old
+   the previous zip and leave the new one intact. Move any existing
    mods\BucketAngle folder out of mods so it cannot take priority.
 3. Start Dirt Town, enter the wheel loader and look up and right.
 
@@ -73,11 +74,10 @@ contact and fast movement can prevent the attachment from reaching zero.
 The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
-Offline tests used the Windows DLL, the game's controls menu and F1 list
-builder, simulated devices and a test cab. They covered keyboard, gamepad,
-joystick, clearing and reassigning a binding, stationary returns, payload
-conversion and manual overrides. The rendered panel and live gameplay have
-not been verified in a running game.
+All ten hook targets were checked against Steam build 27345207. Offline
+tests covered control registration, cab mounting, payload, both hydraulic
+joint types, automatic return and manual overrides. Live rendering and
+multiplayer have not been tested on this build.
 
 SOURCE
 C++ source and standalone tests are in docs\source. The mod uses API 5 of
