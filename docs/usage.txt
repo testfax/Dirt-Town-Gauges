@@ -1,4 +1,4 @@
-BUCKET ANGLE 2.0.0  |  DIRT TOWN
+BUCKET ANGLE 2.0.1  |  DIRT TOWN
 
 Open Controls, choose Loader from the dropdown and scroll to Switches.
 Select Bucket Auto Level below Respawn to assign a key, gamepad or joystick
@@ -62,7 +62,7 @@ cannot register its switch. Open the Controls screen and check the entry
 The Bucket Auto Level hooks line shows F1=1 when the panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.0.0 locates game functions and vehicle fields once at startup.
+Version 2.0.1 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
@@ -70,6 +70,12 @@ Look for "BucketAngle" and "Startup discovery" in mods\modloader.log.
 The line shows the game ID, elapsed time in milliseconds and which
 checks passed. A 1 means the matching layout was found. Check the next
 lines for the hooks that were installed.
+
+Version 2.0.1 fixes Cab=0 when Mod Loader 4.0.0 handles file overrides.
+Look for Cab=1, then reader=Mod Loader (or reader=game without overrides)
+and "Cab hooks ready". When the model loads, look for "Mounted overhead
+instrument". "First 3D cab instrument submitted" confirms the mod sent
+the instrument to the game for drawing.
 
 - If the loader skips the game build, check for a loader update.
 - If the payload field cannot be verified, the display shows dashes.
@@ -95,11 +101,12 @@ The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
 Offline verification covered Dirt Town 0.2.0 Steam builds 27290801 and
-27345207. All ten hook targets matched on both. Tests covered simulated
+27345207. All ten hook targets matched on both. Cab checks passed with
+the stock reader and a simulated loader override. Tests covered simulated
 controls, cab mounting, payload, manual override and automatic return.
 Live gameplay and multiplayer have not been verified.
 
 SOURCE
 Find the C++ sources in docs\source. For the build script and offline
 compatibility checks, use the full source from the GitHub release.
-https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.0.0
+https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.0.1
