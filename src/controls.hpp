@@ -2,15 +2,7 @@
 #include "vehicle.hpp"
 
 namespace bucket::controls {
-// Dirt Town 0.2.0, build 3c3449b46d64. The menu, binding loader, reset and
-// save paths share a registry. Both the regular getter and the autosave
-// path can construct bindings. They use the same first registry query.
-constexpr uint32_t initSite=0xcce9,getRegistry=0xa1d0;
-constexpr uint32_t menuSite=0x124bed0,contextSite=0x8e6189,getBindings=0x2c370;
-constexpr uint32_t defaultSite=0x22b72,parseSlot=0x7630,parseSource=0x6440;
-constexpr uint32_t inputSite=0x91408f,collectInputs=0x73e80;
-constexpr uint32_t f1Site=0x12d20d9,f1Filter=0x7c00;
-constexpr uint32_t getSlot=0x8390,keyMask=0xb710,padMask=0x10810,readSource=0x4280;
+// Native registration is enabled only on the validated registry and binding ABI.
 constexpr uint8_t loaderContext=3, loaderScope=6;
 constexpr char name[]="loader.bucket_auto_level";
 constexpr char label[]="Bucket Auto Level";
@@ -163,14 +155,14 @@ inline bool held(uintptr_t game,const Bindings* b,int index,uint8_t context,cons
     // Ask the same game functions as the stock switches for device overrides,
     // modifier priority and button state. No SDL or Windows polling.
     for(uint8_t device=0;device<3;device++){
-        auto* slot=((Lookup)(game+getSlot))(b,index,device,uint16_t(0x100|context));
+        auto* slot=((Lookup)(game+layout.getSlot))(b,index,device,uint16_t(0x100|context));
         if(!slot || (!slot->primary.type && !slot->alternate.type))continue;
         uint32_t mask[17]={};
         if(device==0 && read<uintptr_t>((uintptr_t)input))
-            ((Keys)(game+keyMask))(mask+1,b,context,input);
+            ((Keys)(game+layout.keyMask))(mask+1,b,context,input);
         if(device==1 && read<uintptr_t>((uintptr_t)input+0x18))
-            mask[0]=((Pad)(game+padMask))(b,context,(const void*)read<uintptr_t>((uintptr_t)input+0x18));
-        auto sample=(Resolve)(game+readSource);
+            mask[0]=((Pad)(game+layout.padMask))(b,context,(const void*)read<uintptr_t>((uintptr_t)input+0x18));
+        auto sample=(Resolve)(game+layout.readSource);
         if((slot->primary.type && sample(&slot->primary,input,0,0,mask,0)>=.5f) ||
            (slot->alternate.type && sample(&slot->alternate,input,0,0,mask,0)>=.5f))return true;
     }

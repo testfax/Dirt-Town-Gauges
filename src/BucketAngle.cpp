@@ -3,6 +3,7 @@
 #include "modloader.h"
 #include "display.hpp"
 #include "controls.hpp"
+#include "discovery.hpp"
 #include <stdlib.h>
 
 namespace {
@@ -10,6 +11,8 @@ using namespace bucket;
 constexpr char MOD[]="BucketAngle";
 const MLApi *ml;
 uintptr_t game;
+controls::Alloc gameAlloc=nullptr;
+controls::Free gameFree=nullptr;
 Dial dial{};
 // Only the loader occupied by this player can receive corrections. Never
 // dereference a cached pointer. Compare it to the current callback's machine.
@@ -26,7 +29,7 @@ alignas(8) volatile LONG64 startTool=0;
 volatile LONG activation=0;
 void arm(uintptr_t value){
     InterlockedExchange64(&armed,0);
-    uintptr_t tool=value?read<uintptr_t>(value+dt020::attachment):0;
+    uintptr_t tool=value?read<uintptr_t>(value+layout.attachment):0;
     InterlockedExchange64(&startTool,LONG64(tool));
     InterlockedIncrement(&activation);
     if(value)InterlockedExchange64(&armed,LONG64(value));
@@ -49,9 +52,9 @@ void runHydraulics(uintptr_t m,uintptr_t physics,float lift,float tilt,float aux
             // before the hydraulic call. Repeat the native pair for the
             // new input, so a parked loader can respond with no lift input.
             if(physics && out!=tilt && lift==0.f && auxiliary==0.f){
-                auto activate=(ActivateBody)(game+dt020::activateBody);
-                activate(physics,read<uint32_t>(m+dt020::frontBody),true);
-                activate(physics,read<uint32_t>(m+dt020::rearBody),true);
+                auto activate=(ActivateBody)(game+layout.activateBody);
+                activate(physics,read<uint32_t>(m+layout.frontBody),true);
+                activate(physics,read<uint32_t>(m+layout.rearBody),true);
             }
         }
         __except(EXCEPTION_EXECUTE_HANDLER){arm(0);out=tilt;}
@@ -73,7 +76,7 @@ bool parseDefault(uint8_t device,uint8_t kind,const controls::View* text,int alt
     if(device==0 && kind==0 && alt==0 && text && slot &&
        text->str==autoSwitch.key.str && text->size==autoSwitch.key.size && text->size){
         auto source=slot->primary;
-        if(!((ParseSource)(game+controls::parseSource))(device,text,&source))
+        if(!((ParseSource)(game+layout.parseSource))(device,text,&source))
             source=controls::factoryBinding().device[0].primary;
         slot->primary=source;
         return true;
@@ -94,8 +97,7 @@ using Poll=void*(*)(void*,const controls::Bindings*,uint8_t,const void*,void*,vo
 int installSwitch(controls::Registry* reg,controls::Bindings* loaded){
     int index=-1;
     __try {
-        index=autoSwitch.add(reg,(controls::Alloc)(game+dt020::allocate),
-                                 (controls::Free)(game+dt020::release),loaded);
+        index=autoSwitch.add(reg,gameAlloc,gameFree,loaded);
     } __except(EXCEPTION_EXECUTE_HANDLER){index=-1;}
     LONG before=InterlockedExchange(&actionRow,index);
     if(index>=0 && index!=before)
@@ -113,7 +115,7 @@ controls::Registry* registryForInit(){
 void ensureSwitch(controls::Bindings* b,bool menu){
     if(!b)return;
     __try {
-        auto* reg=((GetRegistry)(game+controls::getRegistry))();
+        auto* reg=((GetRegistry)(game+layout.getRegistry))();
         int index=installSwitch(reg,b);
         if(index<0){
             if(!InterlockedExchange(&menuLogged,-1))
@@ -155,7 +157,7 @@ void tick(uintptr_t site){
         bool pressed=native?InterlockedExchange(&pending,0)!=0:ml->KeyPressed(MOD,"auto level")!=0;
         if(!pressed && !active())return;
         uintptr_t m=site?ml->Controlled(site):0;
-        if(!wheel(game,m) || read<int>(site+dt020::playerMode)!=2){arm(0);return;}
+        if(!wheel(game,m) || read<int>(site+layout.playerMode)!=2){arm(0);return;}
         if(active()!=m)arm(0);
         if(!pressed && !active())return;
         if(!InterlockedCompareExchange(&available,0,0)){
@@ -169,7 +171,7 @@ void tick(uintptr_t site){
             if(pressed)ml->Toast("Auto level needs local control of this loader");
             return;
         }
-        if(!pressed && requestedTool()!=read<uintptr_t>(m+dt020::attachment))
+        if(!pressed && requestedTool()!=read<uintptr_t>(m+layout.attachment))
             InterlockedExchange64(&startTool,0);
         if(pressed){
             bool on=active()!=m;
@@ -185,8 +187,6 @@ struct Buffer { uint8_t* data;size_t size;size_t capacity;uintptr_t unused; };
 using ReadMesh=bool(*)(const void*,Buffer*);
 using DrawLoader=void(*)(uintptr_t,const LiveMesh*,uint32_t,uintptr_t,uintptr_t,uintptr_t,ItemList*);
 using ReadCoarse=bool(*)(const void*,uint64_t,LiveMesh*,void*);
-using GameAlloc=void*(*)(size_t);
-using GameFree=void(*)(void*);
 void *oldReader=nullptr,*oldDraw=nullptr,*oldCoarse=nullptr;
 volatile LONG posted=0,fitNotice=0;
 void modify(Buffer& file){
@@ -200,12 +200,12 @@ void modify(Buffer& file){
         return;
     }
     size_t n=file.size+addedBytes(a,dial);
-    uint8_t* data=(uint8_t*)((GameAlloc)(game+dt020::allocate))(n+1);
+    uint8_t* data=(uint8_t*)gameAlloc(n+1);
     if(!data)return;
     assemble(a,dial,mount,data);data[n]=0;
     auto* before=file.data;
     file.data=data;file.size=n;file.capacity=n;
-    ((GameFree)(game+dt020::release))(before);
+    gameFree(before);
     ml->Log(MOD,"Mounted overhead instrument on %s at %.3f %.3f %.3f m.",
             mount.metal?"roof":"cab volume",double(mount.roof.x),double(mount.roof.y),double(mount.roof.z));
 }
@@ -245,66 +245,83 @@ void drawLoader(uintptr_t spec,const LiveMesh* mesh,uint32_t model,uintptr_t fra
             ml->Log(MOD,"First 3D cab instrument submitted with the wheel loader.");
     } __except(EXCEPTION_EXECUTE_HANDLER){arm(0);}
 }
-bool calls(uint32_t site,uint32_t target){
-    return read<uint8_t>(game+site)==0xe8 &&
-           game+site+5+read<int32_t>(game+site+1)==game+target;
+// All discovery happens here, before the first subscription or hook.
+// The module is already mapped and relocated by Windows.
+bool resolve(){
+    if(game!=(uintptr_t)GetModuleHandleW(nullptr))return false;
+    const auto* dos=(const IMAGE_DOS_HEADER*)game;
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<64 || dos->e_lfanew>0x10000)return false;
+    const auto* nt=(const IMAGE_NT_HEADERS64*)(game+dos->e_lfanew);
+    discovery::Image im{};
+    if(!im.init(ml->game,nt->OptionalHeader.SizeOfImage,game))return false;
+    layout=discovery::discover(im);
+    if(layout.mallocIAT && layout.freeIAT){
+        gameAlloc=read<controls::Alloc>(game+layout.mallocIAT);
+        gameFree=read<controls::Free>(game+layout.freeIAT);
+    }
+    return layout.instruments || layout.autoLevel;
 }
-bool matches(){
-    // Check the native reads and writes that identify this loader layout.
-    // HookCall separately validates each call it installs and supports chaining.
-    static const unsigned char memory[]={0xff,0x25,0x42,0x4c,0x86,0,0x90,0x90,0xff,0x25,0x42,0x4c,0x86,0};
-    static const unsigned char pose[]={0xc5,0xf8,0x10,0x83,0x40,0x13,0,0};
-    static const unsigned char payload[]={0xc5,0xfa,0x58,0x83,0x48,0x10,0,0};
-    static const unsigned char velocity[]={0xc5,0xfa,0x11,0x83,0x60,0x13,0,0};
-    static const unsigned char coupling[]={0x8b,0x93,0xd8,0x10,0,0};
-    return !memcmp(ml->game+dt020::release,memory,sizeof memory)
-        && !memcmp(ml->game+0x35ac9f,pose,sizeof pose)
-        && !memcmp(ml->game+0x3594ba,payload,sizeof payload)
-        && !memcmp(ml->game+0x34fd6c,velocity,sizeof velocity)
-        && !memcmp(ml->game+0x359754,coupling,sizeof coupling)
-        && calls(0x35adeb,dt020::activateBody) && calls(0x35adff,dt020::activateBody)
-        && read<uintptr_t>(game+dt020::wheelLoader+0x18)==game+0x35a560
-        && read<uintptr_t>(game+dt020::wheelLoader+0x210)==game+0x35fb30
-        && read<uintptr_t>(game+dt020::toolInterface+0xc0)==game+0x1c09400;
+template<class T>bool install(uint32_t site,uint32_t dest,T replacement,void** saved){
+    return site && dest && ml->HookCall(MOD,site,dest,(void*)replacement,saved) && *saved;
+}
+void start(){
+    LARGE_INTEGER freq{},before{},after{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&before);
+    bool usable=resolve();
+    QueryPerformanceCounter(&after);
+    ml->Log(MOD,"v2.0.0 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+            ml->game_id?ml->game_id:"unknown",
+            freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
+            layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,
+            layout.controls,layout.f1Site!=0);
+    if(!usable){
+        ml->Log(MOD,"No compatible loader layout found. No hooks installed.");
+        return;
+    }
+    // Hook the mesh reader last so that partial setup cannot append geometry
+    // without a matching draw callback and distance-mesh reader.
+    bool roof=layout.instruments && gameAlloc && gameFree && dial.build() &&
+        install(layout.coarseCall,layout.readCoarse,loadCoarse,&oldCoarse) &&
+        install(layout.loaderDrawCall,layout.drawParts,drawLoader,&oldDraw) &&
+        install(layout.meshReadCall,layout.readFile,loadMesh,&oldReader);
+    if(!roof)ml->Log(MOD,"Cab instruments unavailable. Leaving the original mesh intact.");
+    if(roof && !layout.payloadKg)ml->Log(MOD,"Payload field unverified. Showing dashes.");
+    bool ready=layout.autoLevel && ml->Session && ml->Simulator && ml->Controlled &&
+        ml->Toast && ml->KeyPressed && ml->Subscribe && ml->Subscribe(MOD,ML_TICK,(void*)tick) &&
+        install(layout.hydraulicCall,layout.hydraulicUpdate,runHydraulics,&original);
+    InterlockedExchange(&available,ready?1:0);
+    if(!ready){
+        ml->Log(MOD,"Auto level off. Hydraulics or local simulation checks unavailable.");
+        return;
+    }
+    // Without a verified controls ABI, the normal loader shortcut still works.
+    // Install the default parser before any callback that can add the new row.
+    bool poll=layout.controls && gameAlloc && gameFree &&
+        install(layout.inputSite,layout.collectInputs,pollControls,&oldPoll) &&
+        install(layout.defaultSite,layout.parseSlot,parseDefault,&oldDefault);
+    bool menu=poll && install(layout.menuSite,layout.getBindings,menuBindings,&oldMenu);
+    bool context=poll && install(layout.contextSite,layout.getBindings,contextBindings,&oldContext);
+    bool init=poll && install(layout.initSite,layout.getRegistry,registryForInit,&oldInit);
+    bool f1=(menu || context || init) && install(layout.f1Site,layout.f1Filter,includeF1Control,&oldF1Filter);
+    if(!(menu || context || init))ml->Log(MOD,"Native control unavailable. Using the mod shortcut.");
+    ml->Log(MOD,"Bucket Auto Level hooks: init=%d menu=%d context=%d input=%d F1=%d.",init,menu,context,poll,f1);
+    ml->Log(MOD,"Overhead mount %s. Auto level available, initially off.",roof?"ready":"unavailable");
 }
 }
 extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID){
     if(reason!=DLL_PROCESS_ATTACH)return TRUE;
     ml=MLBind();
-    if(!ml||ml->version<5)return TRUE;
-    if(!ml->engine||!ml->game||!ml->game_id||strcmp(ml->game_id,"3c3449b46d64")){
-        ml->Log(MOD,"This mod requires Dirt Town 0.2.0 build 3c3449b46d64.");
+    if(!ml || ml->version<5 || !ml->Log)return TRUE;
+    if(!ml->engine || !ml->game || !ml->HookCall){
+        ml->Log(MOD,"Mod Loader engine support is required for this game build.");
         return TRUE;
     }
     game=(uintptr_t)ml->game;
-    __try {
-        if(!matches()||!ml->HookCall||!dial.build()){
-            ml->Log(MOD,"Cab layout or mesh check failed. Mod inactive.");return TRUE;
-        }
-        bool lod=ml->HookCall(MOD,dt020::coarseCall,dt020::readCoarse,(void*)loadCoarse,&oldCoarse)&&oldCoarse;
-        if(!lod)ml->Log(MOD,"Stock distance mesh support unavailable.");
-        bool roof=ml->HookCall(MOD,dt020::loaderDrawCall,dt020::drawParts,(void*)drawLoader,&oldDraw) &&
-                  oldDraw && ml->HookCall(MOD,dt020::meshReadCall,dt020::readFile,(void*)loadMesh,&oldReader) && oldReader;
-        bool ready=ml->Session&&ml->Simulator&&ml->Subscribe(MOD,ML_TICK,(void*)tick) &&
-                   ml->HookCall(MOD,dt020::hydraulicCall,dt020::hydraulicUpdate,
-                                (void*)runHydraulics,&original) && original;
-        InterlockedExchange(&available,ready?1:0);
-        // Never skip the menu hook just because bindings already exist.
-        bool poll=ml->HookCall(MOD,controls::inputSite,controls::collectInputs,
-                               (void*)pollControls,&oldPoll) && oldPoll;
-        bool menu=poll && ml->HookCall(MOD,controls::menuSite,controls::getBindings,
-                                       (void*)menuBindings,&oldMenu) && oldMenu;
-        bool context=poll && ml->HookCall(MOD,controls::contextSite,controls::getBindings,
-                                         (void*)contextBindings,&oldContext) && oldContext;
-        bool init=poll && ml->HookCall(MOD,controls::defaultSite,controls::parseSlot,
-                                      (void*)parseDefault,&oldDefault) && oldDefault &&
-                          ml->HookCall(MOD,controls::initSite,controls::getRegistry,
-                                      (void*)registryForInit,&oldInit) && oldInit;
-        bool f1=poll && ml->HookCall(MOD,controls::f1Site,controls::f1Filter,
-                                    (void*)includeF1Control,&oldF1Filter) && oldF1Filter;
-        ml->Log(MOD,"Bucket Auto Level hooks: init=%d menu=%d context=%d input=%d F1=%d.",init,menu,context,poll,f1);
-        ml->Log(MOD,"v1.3.3 overhead mount %s. Auto level %s.",
-                roof?"ready":"unavailable",ready?"available, initially off":"unavailable");
-    } __except(EXCEPTION_EXECUTE_HANDLER){arm(0);ml->Log(MOD,"Could not initialize the cab instrument.");}
+    __try {start();}
+    __except(EXCEPTION_EXECUTE_HANDLER){
+        arm(0);
+        ml->Log(MOD,"Startup stopped after an unexpected layout or loader error.");
+    }
     return TRUE;
 }

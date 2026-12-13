@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "checks.hpp"
 #include <stdlib.h>
 #include "display.hpp"
 #include <vector>
@@ -13,7 +14,7 @@ static Quat orientation(float tilt,float yaw) {
     return {sinf(a)*cosf(b),cosf(a)*sinf(b),-sinf(a)*sinf(b),cosf(a)*cosf(b)};
 }
 template<typename T>void writeAt(uintptr_t address,T val){memcpy((void*)address,&val,sizeof val);}
-static unsigned char sim[0x38000]{},machine[0x1540]{},part[0x50]{};
+static unsigned char sim[0x38000]{},machine[0x3040]{},part[0x100]{};
 void testMount();
 void testDisplay(uintptr_t game,uintptr_t m);
 
@@ -121,7 +122,13 @@ void testControls(){
 }
 }
 
-int main(){
+int main(int argc,char** argv){
+    checks::patterns();
+    layout=checks::fixture();
+    if(argc>1 && !checks::probe(argv[1])){
+        fputs("The supplied image did not pass full compatibility checks.\n",stderr);
+        return 1;
+    }
     testControls();
     testMount();
     float degrees;
@@ -135,32 +142,32 @@ int main(){
         assert(pitch({-q.x,-q.y,-q.z,-q.w},degrees)&&fabsf(degrees-a)<.001f);
     }
     uintptr_t site=(uintptr_t)sim,m=(uintptr_t)machine,tool=(uintptr_t)part,game=0x140000000ull;
-    writeAt(m,game+dt020::wheelLoader);
+    writeAt(m,game+layout.wheelLoader);
     Reading rd{};
     assert(!sample(game,0,rd));
     assert(!sample(game,m,rd));
-    writeAt(m+dt020::couplerPose,orientation(9,76));
+    writeAt(m+layout.couplerPose,orientation(9,76));
     assert(sample(game,m,rd)&&rd.tool==Tool::Mount&&fabsf(rd.degrees-9)<.001f);
-    writeAt(m+dt020::attachment,tool);
-    writeAt(tool,game+dt020::toolInterface);
+    writeAt(m+layout.attachment,tool);
+    writeAt(tool,game+layout.toolInterface);
     assert(!sample(game,m,rd));
-    writeAt(m+dt020::orientation,orientation(-14,118));
+    writeAt(m+layout.orientation,orientation(-14,118));
     testDisplay(game,m);
     uintptr_t spec=site+0x4000,ram=site+0x7000;
-    writeAt(m+dt020::specification,spec);
-    writeAt(m+dt020::hydraulics,ram);
-    writeAt(ram+dt020::hingeJoint,uintptr_t(1));
-    writeAt(spec+0x854,-30.f);writeAt(spec+0x858,55.f);
-    writeAt(spec+0x874,.8f);
+    writeAt(m+layout.specification,spec);
+    writeAt(m+layout.hydraulics,ram);
+    writeAt(ram+layout.hingeJoint,uintptr_t(1));
+    writeAt(spec+layout.lowLimit,-30.f);writeAt(spec+layout.highLimit,55.f);
+    writeAt(spec+layout.tiltRate,.8f);
     assert(correction(game,m,1,0,1,.016f)==0); // commanded but stationary
     assert(correction(game,m,-1,0,1,.016f)==0);
-    writeAt(m+dt020::armVelocity,.2f);
+    writeAt(m+layout.armVelocity,.2f);
     const Tool kinds[]={Tool::Bucket,Tool::Plow,Tool::Other,Tool::Bucket,Tool::Forks,Tool::Jib,Tool::Other};
     for(int i=0;i<7;i++){
-        writeAt(tool+dt020::kind,(unsigned char)i);
+        writeAt(tool+layout.kind,(unsigned char)i);
         assert(sample(game,m,rd)&&rd.tool==kinds[i]&&fabsf(rd.degrees+14)<.001f);
         for(float lift : {1.f,-1.f}){
-            writeAt(m+dt020::armVelocity,.2f*lift);
+            writeAt(m+layout.armVelocity,.2f*lift);
             assert(correction(game,m,lift,0,1,.016f)<0.f);
             assert(correction(game,m,lift,-.2f,1,.016f)==-.2f);
             assert(correction(game,m,lift,.4f,1,.016f)==.4f);
@@ -171,40 +178,41 @@ int main(){
     assert(correction(game,m,1,0,1,0)==0);
     // On the December 13 build 0x30 in the ram now holds inertia.
     // A nonzero load alone must never suppress auto level.
-    writeAt(ram+0x30,1250.f);
+    if(!layout.couplingOnRam)writeAt(ram+0x30,1250.f);
+    auto couplingBase=layout.couplingOnRam?ram:m;
     assert(correction(game,m,1,0,1,.016f)<0.f);
-    writeAt(m+dt020::couplingSteps,2);
+    writeAt(couplingBase+layout.couplingSteps,2);
     assert(correction(game,m,1,0,1,.016f)==0);
     ReturnToZero coupling{tool,0};
     assert(correction(game,m,0,0,1,.016f,&coupling)==0 && !coupling.tool);
-    writeAt(m+dt020::couplingSteps,0);
-    writeAt(ram+dt020::hingeJoint,uintptr_t(0));
+    writeAt(couplingBase+layout.couplingSteps,0);
+    writeAt(ram+layout.hingeJoint,uintptr_t(0));
     assert(correction(game,m,1,0,1,.016f)==0);
-    writeAt(ram+dt020::hingeJoint,uintptr_t(1));
-    for(auto off:{dt020::hold,dt020::floatMode}){
+    writeAt(ram+layout.hingeJoint,uintptr_t(1));
+    for(auto off:{layout.hold,layout.floatMode}){
         writeAt(m+off,uint8_t(1));assert(correction(game,m,1,0,1,.016f)==0);
         writeAt(m+off,uint8_t(0));
     }
     for(float limit:{-30.f,55.f}){
-        writeAt(m+dt020::armAngle,limit*rad);
+        writeAt(m+layout.armAngle,limit*rad);
         float lift=limit>0?1.f:-1.f;
         assert(correction(game,m,lift,0,1,.016f)==0);
         assert(correction(game,m,-lift,0,1,.016f)<0);
     }
-    writeAt(m+dt020::armAngle,0.f);
+    writeAt(m+layout.armAngle,0.f);
     // Enabling auto level at rest must work even at either lift limit.
     int cases=0;
     for(int spherical:{0,1})for(int hz:{30,60,120,240})
     for(float power:{1.f,.2f})for(float arm:{-30.f,0.f,55.f})for(float start:{-46.f,-5.f,-.3f,0.f,.3f,5.f,55.f}){
-        writeAt(ram+dt020::sphericalJoint,uintptr_t(spherical));
-        writeAt(m+dt020::armAngle,arm*rad);
-        writeAt(m+dt020::armVelocity,0.f);
+        writeAt(ram+layout.sphericalJoint,uintptr_t(spherical));
+        writeAt(m+layout.armAngle,arm*rad);
+        writeAt(m+layout.armVelocity,0.f);
         float dt=1.f/hz,target=.08f,actual=target;
         ReturnToZero initial{tool,0};
         for(int i=0;i<hz*(power<1?8:3);i++){
-            writeAt(m+dt020::tiltAngle,actual);
-            writeAt(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget),target);
-            writeAt(m+dt020::orientation,orientation(start-(actual-.08f)/rad,60));
+            writeAt(m+layout.tiltAngle,actual);
+            writeAt(ram+(spherical?layout.sphericalTarget:layout.hingeTarget),target);
+            writeAt(m+layout.orientation,orientation(start-(actual-.08f)/rad,60));
             float u=correction(game,m,0,0,power,dt,&initial);
             assert(fabsf(u)<=1.f && u*start>=0);
             target+=u*.8f*power*dt;
@@ -213,11 +221,11 @@ int main(){
         assert(!initial.tool && initial.seconds<3.f);
         assert(fabsf(start-(actual-.08f)/rad)<.04f);
         // Oscillation or driving over a hill must not restart it at rest.
-        writeAt(m+dt020::orientation,orientation(12,60));
+        writeAt(m+layout.orientation,orientation(12,60));
         assert(correction(game,m,0,0,1,dt,&initial)==0);
         cases++;
     }
-    for(auto off:{dt020::hold,dt020::floatMode}){
+    for(auto off:{layout.hold,layout.floatMode}){
         ReturnToZero initial{tool,0};
         writeAt(m+off,uint8_t(1));
         assert(correction(game,m,0,0,1,.016f,&initial)==0 && !initial.tool);
@@ -234,14 +242,14 @@ int main(){
     // Both hydraulic arrangements. Simulate actuator lag at several tick rates.
     for(int spherical:{0,1})for(int hz:{30,60,120,240})for(float lift:{1.f,-1.f})
     for(float start:{-32.f,-2.f,0.f,2.f,32.f}){
-        writeAt(ram+dt020::sphericalJoint,uintptr_t(spherical));
+        writeAt(ram+layout.sphericalJoint,uintptr_t(spherical));
         float dt=1.f/hz,target=0.f,actual=0.f;
         for(int i=0;i<hz*2;i++){
-            writeAt(m+dt020::armAngle,lift*.2f*i*dt);
-            writeAt(m+dt020::armVelocity,lift*.2f);
-            writeAt(m+dt020::tiltAngle,actual);
-            writeAt(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget),target);
-            writeAt(m+dt020::orientation,orientation(start-actual/rad,60));
+            writeAt(m+layout.armAngle,lift*.2f*i*dt);
+            writeAt(m+layout.armVelocity,lift*.2f);
+            writeAt(m+layout.tiltAngle,actual);
+            writeAt(ram+(spherical?layout.sphericalTarget:layout.hingeTarget),target);
+            writeAt(m+layout.orientation,orientation(start-actual/rad,60));
             float u=correction(game,m,lift,0,1,dt);
             assert(fabsf(u)<=1.f && u*start>=0);
             target+=u*.8f*dt;
@@ -249,7 +257,7 @@ int main(){
         }
         assert(fabsf(start-actual/rad)<.061f);
     }
-    writeAt(m+dt020::attachment,uintptr_t(0));
+    writeAt(m+layout.attachment,uintptr_t(0));
     assert(correction(game,m,1,0,1,.016f)==0);
     writeAt(m,game+0x55555);
     assert(!sample(game,m,rd));
@@ -269,18 +277,19 @@ void testDisplay(uintptr_t game,uintptr_t m){
         assert(display(game,m,&mesh,&list,0,false));
         return list.end;
     };
-    // Feed the December 13 machine layout through the whole draw path.
-    // A stale value at the old location must not become a payload reading.
-    writeAt(m+0x1280,9990.f);
-    writeAt(m+0x1048,12340.f);
+    writeAt(m+layout.payloadKg,12340.f);
+    auto kg=layout.payloadKg;
+    layout.payloadKg=0;
+    assert(render()[-1].range==LoadMissing);
+    layout.payloadKg=kg;
     auto end=render();
     assert(end[-5].range==LoadDot);
     for(int i=1;i<=4;i++)assert(end[i-5].range==Load+unsigned(i));
-    auto tool=read<uintptr_t>(m+dt020::attachment);
-    writeAt(m+dt020::attachment,uintptr_t(0));
+    auto tool=read<uintptr_t>(m+layout.attachment);
+    writeAt(m+layout.attachment,uintptr_t(0));
     assert(render()[-1].range==LoadMissing);
-    writeAt(m+dt020::attachment,tool);
-    writeAt(m+dt020::payloadKg,0.f);
+    writeAt(m+layout.attachment,tool);
+    writeAt(m+layout.payloadKg,0.f);
     assert(render()[-1].range==Load);
     puts("PASS. Loader display with 12.34 t, empty coupler and zero load.");
 }

@@ -1,36 +1,9 @@
 #pragma once
 #include "panel.hpp"
+#include "profile.hpp"
 #include <string.h>
 
 namespace bucket {
-// Dirt Town 0.2.0, Steam build 27345207 (December 13).
-namespace dt020 {
-constexpr uintptr_t wheelLoader = 0x1e44010;
-constexpr uintptr_t toolInterface = 0x1e41bd8;
-constexpr uintptr_t attachment = 0x1040;
-constexpr uintptr_t kind = 0x44;
-constexpr uintptr_t couplerPose = 0x11a0;
-constexpr uint32_t hydraulicCall=0x35ae3b, hydraulicUpdate=0x3592f0;
-constexpr uint32_t activateBody=0x43d550;
-constexpr uintptr_t frontBody=0x11c0,rearBody=0x11c4;
-constexpr uintptr_t orientation = 0x1340;
-// Payload now lives next to the attachment. The game adds the empty
-// tool mass separately when calculating hydraulic inertia.
-constexpr uintptr_t payloadKg = 0x1048;
-constexpr uintptr_t armAngle=0x1354, tiltAngle=0x1358, armVelocity=0x1360;
-constexpr uintptr_t hold=0x5bc, floatMode=0xccc;
-constexpr uintptr_t specification=0x11b0, hydraulics=0x1520;
-// Coupling state moved onto the machine. Joint and target fields below
-// are offsets into the object referenced by the hydraulics pointer.
-constexpr uintptr_t couplingSteps=0x10d8;
-constexpr uintptr_t hingeJoint=0x10, sphericalJoint=0x18;
-constexpr uintptr_t hingeTarget=0x74, sphericalTarget=0x4c;
-constexpr uintptr_t playerMode = 0x154f0;
-constexpr uint32_t meshReadCall = 0x8d77ea, readFile = 0x1336200;
-constexpr uint32_t loaderDrawCall = 0x35d699, drawParts = 0x35c670;
-constexpr uint32_t coarseCall = 0xf15626, readCoarse = 0x8d6ba0;
-constexpr uint32_t allocate = 0x19563e8, release = 0x19563e0;
-}
 template<typename T> inline T read(uintptr_t p) {
     T result;
     memcpy(&result,(const void*)p,sizeof result);
@@ -38,25 +11,25 @@ template<typename T> inline T read(uintptr_t p) {
 }
 struct Reading { float degrees; Tool tool; };
 inline bool wheel(uintptr_t game,uintptr_t m){
-    return m && read<uintptr_t>(m)==game+dt020::wheelLoader;
+    return layout.wheelLoader && m && read<uintptr_t>(m)==game+layout.wheelLoader;
 }
 inline bool sample(uintptr_t game,uintptr_t m,Reading& out) {
     if(!wheel(game,m))return false;
-    uintptr_t tool=read<uintptr_t>(m+dt020::attachment);
+    uintptr_t tool=read<uintptr_t>(m+layout.attachment);
     if(!tool){
         out.tool=Tool::Mount;
-        return pitch(read<Quat>(m+dt020::couplerPose),out.degrees);
+        return pitch(read<Quat>(m+layout.couplerPose),out.degrees);
     }
     out.tool=Tool::Other;
-    if(read<uintptr_t>(tool)==game+dt020::toolInterface){
-        switch(read<unsigned char>(tool+dt020::kind)){
+    if(layout.toolInterface && read<uintptr_t>(tool)==game+layout.toolInterface){
+        switch(read<unsigned char>(tool+layout.kind)){
             case 0:case 3:out.tool=Tool::Bucket;break;
             case 1:out.tool=Tool::Plow;break;
             case 4:out.tool=Tool::Forks;break;
             case 5:out.tool=Tool::Jib;break;
         }
     }
-    return pitch(read<Quat>(m+dt020::orientation),out.degrees);
+    return pitch(read<Quat>(m+layout.orientation),out.degrees);
 }
 
 // Normalized hydraulic inputs. Native code already accounts for boom velocity,
@@ -98,37 +71,39 @@ struct ReturnToZero {
 inline float correction(uintptr_t game,uintptr_t m,float lift,float tilt,float power,float dt,
                         ReturnToZero* initial=nullptr){
     if(!wheel(game,m))return tilt;
-    uintptr_t tool=read<uintptr_t>(m+dt020::attachment);
+    uintptr_t tool=read<uintptr_t>(m+layout.attachment);
     bool returning=initial && initial->step(tool,tilt,dt);
     if(!tool || tilt!=0.f || !(power>0.f) ||
-       read<uint8_t>(m+dt020::hold) || read<uint8_t>(m+dt020::floatMode)){
+       read<uint8_t>(m+layout.hold) || read<uint8_t>(m+layout.floatMode)){
         if(initial)initial->stop();
         return tilt;
     }
     if(!returning){
         // During normal following, a command against an arm stop is not motion.
-        float speed=fabsf(read<float>(m+dt020::armVelocity));
+        float speed=fabsf(read<float>(m+layout.armVelocity));
         if(!(fabsf(lift)>.01f && speed>.00025f && speed<100.f))return tilt;
     }
-    auto spec=read<uintptr_t>(m+dt020::specification), ram=read<uintptr_t>(m+dt020::hydraulics);
+    auto spec=read<uintptr_t>(m+layout.specification), ram=read<uintptr_t>(m+layout.hydraulics);
     if(!spec || !ram){if(initial)initial->stop();return tilt;}
-    bool spherical=read<uintptr_t>(ram+dt020::sphericalJoint)!=0;
-    if(!spherical && (!read<uintptr_t>(ram+dt020::hingeJoint)||read<int>(m+dt020::couplingSteps)>0)){
+    bool spherical=read<uintptr_t>(ram+layout.sphericalJoint)!=0;
+    auto couplingBase=layout.couplingOnRam?ram:m;
+    if(!spherical && (!read<uintptr_t>(ram+layout.hingeJoint) ||
+                      read<int>(couplingBase+layout.couplingSteps)>0)){
         if(initial)initial->stop();
         return tilt;
     }
     if(!returning){
-        float arm=read<float>(m+dt020::armAngle);
-        float lo=read<float>(spec+0x854)*rad,hi=read<float>(spec+0x858)*rad;
+        float arm=read<float>(m+layout.armAngle);
+        float lo=read<float>(spec+layout.lowLimit)*rad,hi=read<float>(spec+layout.highLimit)*rad;
         if(!(hi>lo && (lift>0?arm<hi-.0002f:arm>lo+.0002f)))return tilt;
     }
     float degrees=0;
-    if(!pitch(read<Quat>(m+dt020::orientation),degrees)){
+    if(!pitch(read<Quat>(m+layout.orientation),degrees)){
         if(initial)initial->stop();
         return tilt;
     }
-    float rate=read<float>(spec+0x874)*power;
-    float actual=read<float>(m+dt020::tiltAngle),target=read<float>(ram+(spherical?dt020::sphericalTarget:dt020::hingeTarget));
+    float rate=read<float>(spec+layout.tiltRate)*power;
+    float actual=read<float>(m+layout.tiltAngle),target=read<float>(ram+(spherical?layout.sphericalTarget:layout.hingeTarget));
     if(returning)initial->progress(fabsf(degrees));
     // Wait for the real attachment and the hydraulic target to agree. A
     // brief pass through zero with more movement scheduled is not settled.
