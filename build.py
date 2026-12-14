@@ -74,13 +74,29 @@ def build(zig, sdk):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for name, data in sorted(files.items()):
             # Keep rebuilds of this release independent of the local clock.
-            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 13, 0, 0, 0))
+            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 14, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(archive) as check:
         if check.testzip() or any(check.read(PREFIX + key) != val for key, val in files.items()):
             raise SystemExit("Archive verification failed")
+    # Also support updating an extracted folder, which wins over any ZIP.
+    version = next(line.split('"')[1] for line in files["mod.toml"].decode().splitlines()
+                   if line.startswith("version = "))
+    direct = OUTPUT / f"BucketAngle-{version}-ExtractToMods.zip"
+    with zipfile.ZipFile(direct, "w") as out:
+        for key in ("BucketAngle.dll", "mod.toml"):
+            info = zipfile.ZipInfo("BucketAngle/" + key, (2026, 12, 14, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            out.writestr(info, files[key], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    with zipfile.ZipFile(direct) as check:
+        if check.testzip() or any(check.read("BucketAngle/" + key) != files[key]
+                                  for key in ("BucketAngle.dll", "mod.toml")):
+            raise SystemExit("ExtractToMods verification failed")
+    print(direct)
+    print("SHA-256", hashlib.sha256(direct.read_bytes()).hexdigest())
     print(archive)
     print("SHA-256", hashlib.sha256(archive.read_bytes()).hexdigest())
 
