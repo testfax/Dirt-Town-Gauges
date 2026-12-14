@@ -124,6 +124,8 @@ void testControls(){
 
 int main(int argc,char** argv){
     checks::patterns();
+    checks::terrain::run();
+    checks::terrain::checkRest({},{});
     layout=checks::fixture();
     if(argc>1 && !checks::probe(argv[1])){
         fputs("The supplied image did not pass full compatibility checks.\n",stderr);

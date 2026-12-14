@@ -1,6 +1,7 @@
 #pragma once
 // Offline checks only. Nothing here is linked into BucketAngle.dll.
 #include "discovery.hpp"
+#include "soil_tests.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <chrono>
@@ -66,6 +67,7 @@ inline bool probe(const char* path){
            ms,p.instruments,p.payloadKg!=0,p.toolInterface!=0,p.autoLevel,p.controls,p.f1Site!=0);
     if(!p.instruments || !p.payloadKg || !p.toolInterface || !p.autoLevel || !p.controls || !p.f1Site)
         return false;
+    terrain::probe(im,data);
     const uint32_t sites[]={p.coarseCall,p.loaderDrawCall,p.meshReadCall,p.hydraulicCall,
         p.inputSite,p.menuSite,p.contextSite,p.defaultSite,p.initSite,p.f1Site};
     const uint32_t targets[]={p.readCoarse,p.drawParts,p.readFile,p.hydraulicUpdate,
@@ -106,6 +108,9 @@ inline bool probe(const char* path){
         data[where]=saved;
         return r;
     };
+    auto dirt=soil::locate(im);
+    auto isolated=changed(dirt.mergeSite);
+    assert(isolated.instruments && isolated.autoLevel && isolated.controls);
     auto noDraw=changed(p.loaderDrawCall+1);
     assert(!noDraw.instruments && noDraw.autoLevel);
     auto noLevel=changed(p.hydraulicCall);
