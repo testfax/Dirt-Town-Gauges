@@ -74,7 +74,7 @@ def build(zig, sdk):
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for name, data in sorted(files.items()):
             # Keep rebuilds of this release independent of the local clock.
-            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 14, 0, 0, 0))
+            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 15, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
@@ -87,7 +87,7 @@ def build(zig, sdk):
     direct = OUTPUT / f"BucketAngle-{version}-ExtractToMods.zip"
     with zipfile.ZipFile(direct, "w") as out:
         for key in ("BucketAngle.dll", "mod.toml"):
-            info = zipfile.ZipInfo("BucketAngle/" + key, (2026, 12, 14, 0, 0, 0))
+            info = zipfile.ZipInfo("BucketAngle/" + key, (2026, 12, 15, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, files[key], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)

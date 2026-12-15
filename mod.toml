@@ -1,5 +1,5 @@
 name = "Bucket Angle"
-version = "2.1.9"
+version = "2.2.1"
 loader = "4.0.0"
 game = ["any"]
 needs = ["BucketAngle.dll"]
@@ -13,29 +13,34 @@ help = "Fallback only. Normally assign Bucket Auto Level in Controls under Loade
 [[setting]]
 name = "dirt physics"
 default = "on"
-help = "Protect parked wheels and tracks, including the space under paired tracks as they pull away. Single player and host."
+help = "Protect ground directly under parked tires and tread runs in single player and on the host."
 
 [[setting]]
 name = "loose dirt"
 default = "on"
-help = "Let elevated dirt rest on parked tracks and the body. Ground protection works independently."
+help = "Let a full tread shed incoming dirt to nearby open ground when bank settling is enabled."
 
 [[setting]]
 name = "pile blend"
 default = "on"
-help = "Use a short transition outside paired tracks. Exterior dirt can settle normally up to that limit."
+help = "Allow new deposits to spread down steep banks around every recognized track layout."
 
 [[setting]]
 name = "pile damping"
 default = "on"
-help = "Temporarily slow repeated refilling beside a parked tracked machine. Requires pile blend."
+help = "Use a gentler 55% target grade for new fill. Turning this off uses 70%. Requires bank settling."
 
 [[setting]]
 name = "bank settling"
 default = "on"
-help = "Let banks settle beside tracks and around the rear of a parked dozer. Requires pile blend."
+help = "Offer real soil to nearby open ground through the game settling pass. Requires pile blend."
 
 [[setting]]
 name = "excavator rest"
 default = "on"
 help = "Keep a steady light dirt load in the bucket from waking an unoccupied, sleeping excavator."
+
+[[setting]]
+name = "wheel spread"
+default = "on"
+help = "Redirect soil pushed by tracks away from isolated peaks. Requires pile blend and bank settling."
