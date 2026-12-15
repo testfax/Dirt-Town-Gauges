@@ -1,24 +1,19 @@
-DIRT TOWN GAUGES 2.1.9  |  DIRT PHYSICS  |  BUCKET ANGLE
+DIRT TOWN GAUGES 2.2.1  |  DIRT PHYSICS  |  BUCKET ANGLE
 
 PARKED WHEELS AND TRACKS
-Dirt Physics is on by default in single player and on the multiplayer host.
-It works independently of Bucket Auto Level and does not need a driver or
-the parking brake. Guests leave ground changes to the host.
+Dirt Physics runs in single player and on the multiplayer host. After
+15 stationary ticks, each recognized tread has its own support strip
+between its end rollers. The gap between tracks, both ends and both
+outer sides stay open for new soil. Tires use ground contact samples.
 
-Park for 15 ticks (0.25 seconds at 60 Hz). On a machine with two
-recognized roller rows, the mod records the ground beneath the machine,
-including between the tracks and near the ends. When you pull away,
-the mod follows the tracks until you clear the original parking area.
-Dirt can settle behind you as each cell clears. A stop partway through
-starts a new parking area after 15 stationary ticks.
-
-The mod only limits new buildup. It cannot remove a mound that has already
-settled. Existing terrain still supports the vehicle and the blade still
-contacts dirt. Extra-long attachments can extend past the estimated area.
-Other tracked machines and tires keep the previous parking protection.
+Dirt Town uses 25 cm terrain cells on the tested map. The mod adds no
+extra horizontal margin. It uses a 1 mm vertical allowance on the
+support surface. The cell grid limits how closely the edges can follow
+a track. Suspended rollers with known dimensions leave space below for
+new soil to settle up to the underside. Native tool clearances apply.
 
 PARKED EXCAVATOR
-Version 2.1.9 checks light, steady dirt pressure in the attached bucket
+Version 2.2.1 checks light, steady dirt pressure in the attached bucket
 of an unoccupied excavator. Once the game puts every linked body to
 sleep, the mod can skip a repeated small push from the grains. A driver
 returning, movement, an awake body or a substantial load change lets
@@ -32,57 +27,47 @@ seconds or longer. Re-enter and check digging and unloading. In the log,
 filter took effect. If the game layout changes and cannot be verified,
 the optional reaction check stays off.
 
-PILE APPEARANCE
-Version 2.1.8 curves the side slopes around the back of the dozer.
-When the axles on both tracks agree on its direction, the rear slope
-starts 50 cm beyond the last roller. The extra clearance at the blade
-stays in place. If the direction is unclear, the slope starts beyond
-the longer clearance at both ends. Other tracked machines retain the
-2.1.6 profile. Leave pile blend and bank settling on for the dozer taper.
-Grains can remain loose where solid ground would lift the dozer.
-This update preserves existing terrain and does not wake sleeping grains.
+SOIL PUSHED BY THE TRACKS
+Version 2.2.1 checks where wheels push soil near tracked vehicles.
+When one cell stands above most of its neighbors, new soil can go to a
+lower adjacent cell with clearance. Ground underneath the tread stays
+protected. This feature also works while driving. It leaves the game
+in charge of how much soil moves and how it settles.
 
-Damping from 2.1.5 remains active. The mod watches the
-bank beside the cab and behind the dozer for two rises and falls of about 4 cm or more in the
-same spot within 180 ticks. It briefly limits refilling there, then opens
-the limit gradually. The adjustment lasts at most one second at 60 Hz.
-It ends when the machine pulls away. The mod watches ground height. Loose
-grains over the machine may remain loose while it is parked. Driving away
-lets those grains settle where the game finds room.
+Look for "Dirt Physics wheel spread ready" in mods/modloader.log.
+"Dirt Physics wheel spread active" confirms the geometry was checked.
+"Dirt Physics redirected wheel soil off a peak" confirms a diversion.
+Cut back an existing spike with the bucket or test on fresh ground.
+
+SOLID DIRT AROUND TRACKS
+When a new deposit would make a steep step, Gauges checks nearby ground
+for a lower slope and offers the same soil to the game there. It never
+spawns extra grains, removes queued soil, or draws filler. Soil becomes
+load-bearing only when the game accepts the conversion. If the local
+ground has no room, the game processes the original request. Existing
+terrain and sleeping grains are left alone until the game moves them.
 
 TESTING
-Use fresh ground. Park for a second and dump behind the dozer.
-Check for a seam across the back and around both corners.
-Move the bucket clear. Watch the pile for several seconds while parked,
-then pull forward. Look for lifting as the treads start moving and check
-that dirt can settle behind the machine. Test reverse on another patch.
+1. Look for "BucketAngle: v2.2.1" and "Dirt Physics four-sided ground
+   settlement ready" in mods/modloader.log on the host.
+2. Park on a flat patch. Wait one second. Dump beside a tread, in front,
+   behind and on the other side. Use fresh dirt or cut back an old face
+   with the bucket before testing. Let soil settle and try driving over it.
+3. "Dirt Physics tread-only protection ready" indicates a track fit.
+   "Dirt Physics offered" reports the first redirected deposits. It does
+   not confirm which requests the game accepted.
+4. If a ledge persists, take an F8 capture before driving and a second
+   one at the ledge. Save mods/modloader.log with the captures.
 
-In mods\modloader.log, look for "Dirt Physics dozer bank taper active"
-after parking. A positive rear cell count confirms that the shorter
-rear clearance is active. If identification fails, the mod uses the standard
-tracked profile. Test on a fresh pile. Existing ground is preserved.
-
-"Dirt Physics bank settling opened" indicates
-that a full exterior cell gained room. "Dirt Physics bank fill observed"
-indicates that the surface rose above the original limit in such a cell.
-
-Look for "Dirt Physics underbody protection ready"
-and then "Dirt Physics drive-off protection active". These are logged once
-per session. "Dirt Physics compact pile blend active" confirms that the
-exterior slope was prepared. "Dirt Physics pile damping ready" means
-monitoring has started. "Dirt Physics pile damping at tick" reports the
-location of repeated changes, low and peak heights and the number of cells
-with additional limits. Reports are spaced at least 300 ticks apart.
-
-The options default to on in mod_configs\BucketAngle.ini. Restart the
-game after changing any setting.
-
-excavator rest = off Keep stock bucket reactions when sleeping.
-bank settling = off  Restore the 2.1.5 exterior limits.
-pile damping = off   Remove limits on repeated rises and falls.
-pile blend = off     Remove the transition, bank settling and damping.
-loose dirt = off     Let the game process every loose grain.
-dirt physics = off   Turn off all soil changes and keep the gauges.
+SETTINGS
+All options default to on. Edit mod_configs/BucketAngle.ini and restart.
+dirt physics = off   Use stock soil and bucket reaction behavior.
+wheel spread = off   Disable only the wheel transfer change in 2.2.1.
+pile blend = off     Keep track support and leave settlement to the game.
+bank settling = off  Disable nearby placement while retaining support.
+pile damping = off   Increase the target rise from 55% to 70% of the run.
+loose dirt = off     Skip spreading incoming dirt from full tread cells.
+excavator rest = off Use normal sleeping bucket reactions.
 
 BUCKET AUTO LEVEL
 Open Controls, choose Loader from the dropdown and scroll to Switches.
@@ -150,7 +135,7 @@ cannot register its switch. Open the Controls screen and check the entry
 The Bucket Auto Level hooks line shows F1=1 when the panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.1.9 locates game functions and vehicle fields once at startup.
+Version 2.2.1 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
@@ -196,5 +181,5 @@ deposits, re-parking and loss of contact. Live gameplay, other soil mods
 and multiplayer still need in-game verification.
 
 SOURCE
-The matching 2.1.9 source archive includes the C++ sources, build.py
+The matching 2.2.1 source archive includes the C++ sources, build.py
 and build instructions. The full ZIP also includes docs\source.
