@@ -44,152 +44,142 @@ inline double horizontal(Point p,Point q){
     double x=p.x-q.x,z=p.z-q.z;
     return x*x+z*z;
 }
-inline bool withinStop(Point a,Point b){
-    return horizontal(a,b)<=.18*.18 && a.y-b.y>=-.55 && a.y-b.y<=.55;
-}
 constexpr uint32_t maxSlots=4096;
-// A pair of roller runs supplies the heading and spacing without relying
-// on slot ordering, a particular machine ID or an axis-aligned world box.
-struct Track {
-    Point center;
-    double ux,uz,half,rail;
-    double longitudinal(Point p) const {return (p.x-center.x)*ux+(p.z-center.z)*uz;}
-    double along(Point p) const {return fabs(longitudinal(p));}
-    // The pressure pass takes the horizontal axle from column zero of
-    // each wheel transform. Its cross product with up points forward.
-    // Require agreement on BOTH runs before shortening the rear clearance.
-    // Reversing the fitted axis or reordering rollers cannot swap the ends.
-    int rearSign(const View<Wheel>& poses) const {
-        int sign=0;
-        for(uint32_t i=0;i<poses.size;i++){
-            const auto wheel=poses.get(i);
-            const double x=wheel.basis[0],y=wheel.basis[1],z=wheel.basis[2];
-            double n=x*x+z*z,dot=z*ux-x*uz;
-            if(!(n>.64 && fabs(n+y*y-1.)<.04 && dot*dot>.96*n))return 0;
-            int dir=dot>0?1:-1;
-            if(sign && sign!=dir)return 0;
-            sign=dir;
+// Size is optional. Recognize only the short, read-only description
+// accessors belonging to the standard wheel path. Never invoke a vtable.
+struct Size {
+    double radius,halfWidth;
+    static Size read(const Layout& l,uintptr_t machine){
+        const auto& im=l.image;
+        if(!l.wheelDefaults || !im.bytes)return {};
+        auto vt=fetch<uintptr_t>(machine);
+        if(vt<im.base || vt-im.base>=im.size)return {};
+        auto at=uint32_t(vt-im.base);
+        if(!im.rodata.contains(at,0xd8) || im.ptr(at+0xd0)!=l.wheelDefaults)return {};
+        auto code=im.ptr(at+0x28);
+        if(!im.text.contains(code,13))return {};
+        auto field=im.u32(code+3);
+        if(field<l.tread+4 || field>65536 || (field&7))return {};
+        uintptr_t base=machine+field;
+        if(im.at(im.text,code,"488b81........")){
+            uint32_t adjust=0;
+            if(im.at(im.text,code+7,"4805........c3"))adjust=im.u32(code+9);
+            else if(im.at(im.text,code+7,"4883c0..c3") && im.u8(code+10)<128)adjust=im.u8(code+10);
+            else if(im.at(im.text,code+7,"4883e880c3"))adjust=128;
+            else if(im.u8(code+7)!=0xc3)return {};
+            if(adjust>65536 || (adjust&3))return {};
+            base=fetch<uintptr_t>(base);
+            if(!pointer(base,4))return {};
+            base+=adjust;
+        }else if(!im.at(im.text,code,"488d81........c3"))return {};
+        float r=fetch<float>(base),width=fetch<float>(base+4);
+        if(!(r>=.08f && r<=1.6f && width>=.16f && width<=2.5f))return {};
+        return {r,width*.5};
+    }
+};
+// Project the two outside roller centres of EACH run separately. Roll and
+// pitch can move one end longitudinally relative to the neighboring row.
+// Only cell centres within the flat run are contacts. No blade/end buffer.
+struct Run {
+    Point a,b;
+    double dx,dz,wx,wy,wz,det;
+    bool setup(Point from,Point to,Size size,Point axle){
+        a=from;b=to;
+        dx=b.x-a.x;dz=b.z-a.z;
+        double dy=b.y-a.y,len=sqrt(dx*dx+dz*dz);
+        if(!(len>.45 && len<40.))return false;
+        double n=axle.x*axle.x+axle.y*axle.y+axle.z*axle.z;
+        if(!(n>.97 && n<1.03 && fabs(axle.y)<.85 && fabs(dx*axle.z-dz*axle.x)>.55*len))
+            axle={-dz/len,0,dx/len,0};
+        double nx=dy*axle.z-dz*axle.y,ny=dz*axle.x-dx*axle.z,nz=dx*axle.y-dy*axle.x;
+        double k=(ny<0?-size.radius:size.radius)/sqrt(nx*nx+ny*ny+nz*nz);
+        Point* ends[]={&a,&b};
+        for(Point* p:ends){
+            p->x-=k*nx;p->y-=k*ny;p->z-=k*nz;
         }
-        return sign;
+        double half=size.halfWidth?size.halfWidth:.30;
+        wx=half*axle.x;wy=half*axle.y;wz=half*axle.z;
+        det=dx*wz-dz*wx;
+        return fabs(det)>.01;
     }
-    double across(Point p) const {return fabs((p.z-center.z)*ux-(p.x-center.x)*uz);}
-    double length() const {
-        // Include the short space from the last roller to the blade.
-        // Apply the same allowance at both ends for reverse travel.
-        double pad=half*1.10;
-        return half+(pad<.8?.8:pad>1.75?1.75:pad);
+    bool contains(Point p,double& sole) const {
+        double x=p.x-a.x,z=p.z-a.z;
+        double t=(x*wz-z*wx)/det,v=(dx*z-dz*x)/det;
+        if(t<0 || t>1 || fabs(v)>1)return false;
+        sole=a.y+t*(b.y-a.y)+v*wy;
+        return true;
     }
-    double width() const {return rail+.50;}
-    bool overlaps(const Track& b) const {
-        double c=fabs(ux*b.ux+uz*b.uz),s=fabs(ux*b.uz-uz*b.ux);
-        return along(b.center)<=length()+c*b.length()+s*b.width() &&
-            across(b.center)<=width()+s*b.length()+c*b.width() &&
-            b.along(center)<=b.length()+c*length()+s*width() &&
-            b.across(center)<=b.width()+s*length()+c*width();
-    }
-    static bool fit(const View<Wheel>& poses,Track& out){
-        if(poses.size<10 || poses.size>64)return false;
-        Point p[64];
-        for(uint32_t i=0;i<poses.size;i++){
+};
+struct Tracks {
+    static constexpr unsigned maxRollers=128,maxRuns=16;
+    Run run[maxRuns];
+    unsigned count;
+    // Adjacent rollers form a row. Require at least three rollers per row
+    // and more than one row, so ordinary wheels keep the pressure-only path.
+    bool fit(const View<Wheel>& poses,Size size){
+        count=0;
+        if(poses.size<6 || poses.size>maxRollers)return false;
+        Point p[maxRollers];bool used[maxRollers]{};
+        for(unsigned i=0;i<poses.size;i++){
             p[i]=poses.get(i).p;
             if(!(fabs(p[i].x)<1.e7 && fabs(p[i].z)<1.e7 && fabs(p[i].y)<1.e5))return false;
         }
-        // Fit the two complete rows instead of using one pair of rollers
-        // for the heading. A single unloaded roller may move off axis.
-        uint32_t group[64]{},order[64],groups=0;
-        double ux=0,uz=0;
-        for(uint32_t start=0;start<poses.size;start++){
-            if(group[start])continue;
-            if(++groups>2)return false;
-            uint32_t count=1;
-            order[0]=start;group[start]=groups;
-            for(uint32_t k=0;k<count;k++){
-                auto v=p[order[k]];
-                for(uint32_t j=0;j<poses.size;j++){
-                    if(group[j] || fabs(v.y-p[j].y)>.55)continue;
-                    double d=horizontal(v,p[j]);
-                    if(d>.12*.12 && d<1.05*1.05){group[j]=groups;order[count++]=j;}
+        for(unsigned i=0;i<poses.size;++i){
+            if(used[i])continue;
+            auto w=poses.get(i);
+            Point axis{w.basis[0],w.basis[1],w.basis[2],0};
+            double mag=axis.x*axis.x+axis.y*axis.y+axis.z*axis.z;
+            bool known=mag>.97 && mag<1.03;
+            unsigned row[maxRollers]={i},n=1;
+            used[i]=true;
+            for(unsigned k=0;k<n;++k){
+                auto a=p[row[k]];
+                for(unsigned j=0;j<poses.size;j++){
+                    if(used[j])continue;
+                    auto b=p[j];
+                    double d=horizontal(a,b),dy=b.y-a.y;
+                    if(d<.07*.07 || d>1.25*1.25 || fabs(dy)>.9)continue;
+                    if(known && fabs((b.x-a.x)*axis.x+dy*axis.y+(b.z-a.z)*axis.z)>.18)continue;
+                    row[n++]=j;used[j]=true;
                 }
             }
-            if(count<4)return false;
-            double farthestSq=0,dx=0,dz=0;
-            for(uint32_t i=0;i<count;i++)for(uint32_t j=0;j<i;j++){
-                auto a=p[order[i]],b=p[order[j]];
-                double d=horizontal(a,b);
-                if(d>farthestSq){farthestSq=d;dx=b.x-a.x;dz=b.z-a.z;}
+            if(n<3 || count==maxRuns)return false;
+            unsigned first=i,last=i;double longest=0;
+            for(unsigned j=1;j<n;++j)for(unsigned k=0;k<j;++k){
+                auto d=horizontal(p[row[j]],p[row[k]]);
+                if(d>longest){first=row[k];last=row[j];longest=d;}
             }
-            if(farthestSq<1.)return false;
-            double k=(ux*dx+uz*dz<0?-1.:1.)/sqrt(farthestSq);
-            ux+=dx*k;uz+=dz*k;
-        }
-        double norm=sqrt(ux*ux+uz*uz);
-        if(groups!=2 || norm<1.98)return false;
-        ux/=norm;uz/=norm;
-        Point a=p[0];
-        double dx,dz;
-        double minT=0,maxT=0,minV=0,maxV=0,sy=0,t[64],v[64];
-        for(uint32_t i=0;i<poses.size;i++){
-            dx=p[i].x-a.x;dz=p[i].z-a.z;
-            t[i]=dx*ux+dz*uz;v[i]=dz*ux-dx*uz;
-            if(t[i]<minT)minT=t[i];
-            if(t[i]>maxT)maxT=t[i];
-            if(v[i]<minV)minV=v[i];
-            if(v[i]>maxV)maxV=v[i];
-            sy+=p[i].y;
-        }
-        if(maxT-minT<1.6 || maxT-minT>12. || maxV-minV<1.45 || maxV-minV>3.80)return false;
-        uint32_t left=0,right=0;
-        for(uint32_t i=0;i<poses.size;i++){
-            if(v[i]-minV<.19)left++;
-            else if(maxV-v[i]<.19)right++;
-            else return false;
-            bool neighbor=false,pair=false;
-            for(uint32_t j=0;j<poses.size;j++){
-                double dt=fabs(t[i]-t[j]),dv=fabs(v[i]-v[j]);
-                if(dt>.12 && dt<1.05 && dv<.20 && fabs(p[i].y-p[j].y)<.55)neighbor=true;
-                if(dt<.60 && dv>1.25)pair=true;
+            Run& r=run[count++];
+            if(!r.setup(p[first],p[last],size,axis))return false;
+            double length=sqrt(longest);
+            for(unsigned k=0;k<n;++k){
+                auto v=p[row[k]];
+                if(fabs((v.z-p[first].z)*r.dx-(v.x-p[first].x)*r.dz)>.18*length)return false;
             }
-            if(!neighbor || !pair)return false;
+            if(count>1){
+                auto& u=run[0];
+                if(fabs(r.dx*u.dz-r.dz*u.dx)>.20*length*sqrt(u.dx*u.dx+u.dz*u.dz))return false;
+            }
         }
-        if(left<4 || right<4)return false;
-        double mt=(minT+maxT)*.5,mv=(minV+maxV)*.5;
-        out={{a.x+ux*mt-uz*mv,sy/poses.size,a.z+uz*mt+ux*mv,0},ux,uz,
-             (maxT-minT)*.5,(maxV-minV)*.5};
-        return true;
+        return count>=2;
     }
 };
 struct Stop {
     uintptr_t key;
     uint32_t age,wheels;
-    Point first,last;
-    bool seeded;
-    Track anchor,pose;
-    bool leaving,rebuilt,dozer;
+    Point first,last,anchor;
+    double travel2;
+    bool seeded,leaving,rebuilt,tracked;
+    Size size;
     uint32_t quiet;
-    int rear;
-    // The blade needs the longer guard. At the rear start the bank
-    // half a metre beyond the last roller, as along the two tread edges.
-    double endLimit(double axis) const {
-        return rear*axis>0?pose.half+.50:pose.length();
-    }
-    bool wrap(double axis) const {return dozer && rear*axis>=0;}
-    struct Rim {double d,end,side;};
-    Rim rim(double axis,double v) const {
-        double end=fabs(axis)-endLimit(axis)+.34,side=v-pose.width()+.34;
-        if(end<0)end=0;
-        if(side<0)side=0;
-        return {sqrt(end*end+side*side)-.34,axis<0?-end:end,side};
-    }
-    bool stepOK(uintptr_t m,const View<Wheel>& poses) const {
-        if(key!=m || wheels!=poses.size || !wheels || !pose.half)return false;
-        auto inRange=[](Point a,Point b){
-            return horizontal(a,b)<=.70*.70 && fabs(a.y-b.y)<=.60;
-        };
+    bool close(uintptr_t m,const View<Wheel>& poses,double dist) const {
+        if(key!=m || wheels!=poses.size || !wheels)return false;
+        auto inRange=[&](Point a,Point b){return horizontal(a,b)<=dist*dist && fabs(a.y-b.y)<=dist;};
         return inRange(first,poses.get(0).p) && inRange(last,poses.get(wheels-1).p);
     }
     bool matches(uintptr_t m,const View<Wheel>& poses) const {
         return key==m && wheels==poses.size && wheels &&
-            withinStop(first,poses.get(0).p) && withinStop(last,poses.get(wheels-1).p);
+            close(m,poses,.18);
     }
     // Very small impulses can momentarily exceed the acquisition threshold
     // when a parked machine rocks. Check wheel displacement as well as speed.
@@ -255,149 +245,32 @@ struct Cell {
     uintptr_t key; // compare only, never dereference between ticks
     uint32_t id,slot,age;
     float lowest,cap;
-    bool held,loose;
-    float base,clearance;
+    bool held;
 };
-// Watch each terrain column separately. Two rises and returns through
-// the same height band within 180 ticks indicate repeated refilling.
-// Observations never become a new parking grade or a vehicle contact.
-struct BankMotion {
-    enum Phase : uint8_t {disabled,waiting,rising,falling,holding};
-    Phase phase;
-    uint32_t since,firstRise;
-    float low,peak,priorLow,priorPeak,latest;
-    static constexpr float swing=.039f; // two 20 mm layers with rounding tolerance
-    void start(uint32_t tick,float top){
-        phase=waiting;since=tick;low=peak=top;
+// Areas select incoming soil batches only. They contribute no pressure.
+struct Area {
+    uint32_t slot;
+    Point a;
+    double x,z,len2,radius2;
+    bool inRange(Point p) const {
+        double dx=p.x-a.x,dz=p.z-a.z;
+        double t=(dx*x+dz*z)/len2;
+        t=t<0?0:t>1?1:t;
+        dx-=t*x;dz-=t*z;
+        return dx*dx+dz*dz<=radius2;
     }
-    bool observe(uint32_t tick,float top){
-        latest=top;
-        if(phase==holding){
-            // A real cut or an incoming load well above the old peak
-            // invalidates this band. Never keep a permanent ceiling.
-            if(tick-since>=60 || top<low-.06f || top>peak+.10f)start(tick,top);
-            return false;
-        }
-        if(phase==disabled)return false;
-        if(phase==rising){
-            if(top>peak)peak=top;
-            if(peak-top<swing)return false;
-            phase=falling;low=top;
-        }
-        if(top<low)low=top;
-        if(top-low>=swing){
-            if(phase==falling && tick-since<=180){
-                priorLow=low;priorPeak=peak;firstRise=since;
-            }else{
-                priorLow=priorPeak=low;
-            }
-            since=tick;phase=rising;peak=top;
-            return false;
-        }
-        if(phase==falling && priorPeak-priorLow>=swing && tick-firstRise<=180 &&
-           fabsf(peak-priorPeak)<=.10f && low>=priorLow-.06f &&
-           low<=priorLow+.025f && priorPeak-low>=swing){
-            phase=holding;since=tick;
-            return true;
-        }
-        return false;
-    }
-    float limit(uint32_t tick,float original) const {
-        if(phase!=holding || tick-since>=60)return original;
-        // Hold for half a second at 60 Hz, then reopen over the next half.
-        // No direct write to surface heights or free grains.
-        const uint32_t age=tick-since;
-        const float fraction=age<30?0.f:float(1+age-30)/30.f;
-        const float goal=low+(peak-low)*fraction;
-        // If lateral flow bypasses the limit, do not ask the pressure
-        // pass to push it down again. Leave any tighter stock limit alone.
-        const float cap=(latest>goal?latest:goal)+allowance;
-        return cap<original?cap:original;
-    }
-};
-// The visible bank can be solid farther out yet still have a layer of
-// sleeping grains above the sloped limit. Give the native solver room
-// to settle that layer. Never convert a grain or set a terrain height.
-struct BankRoom {
-    uint32_t outward,inward;
-    float original,ceiling,drop,innerRise;
-    // Distance from the protected edge, in metres. Ease the initial
-    // track-side slope into a shallower slope across the upper bank.
-    static float taper(double d){
-        double t=d<1.?d:1.;
-        return float(t*(1.-.5*t));
-    }
-    static float initial(double d){
-        return .08f+float(1.32*d)+.70f*taper(d);
-    }
-    bool enabled() const {return ceiling>original;}
-    void setup(const Site& s,const Track& track,Point p,uint32_t id,float cap,double distance,bool dozer=false,
-               double end=0.,double side=1.){
-        // Nearest of eight grid directions pointing away from the machine.
-        const double sign=(p.z-track.center.z)*track.ux-(p.x-track.center.x)*track.uz<0?-1.:1.;
-        auto component=[](double v){return v>.38268343?1:v<-.38268343?-1:0;};
-        // Follow the normal of the same rounded rim used for the cap.
-        // At the back, sampling across the tracks would compare two
-        // equally high columns instead of the foot and crest of the bank.
-        const double norm=sqrt(end*end+side*side);
-        if(!(norm>0))return;
-        int dx=component((end*track.ux-sign*side*track.uz)/norm);
-        int dz=component((end*track.uz+sign*side*track.ux)/norm);
-        int x=int(id%s.w)+dx,z=int(id/s.w)+dz;
-        if(uint32_t(x)>=s.w || uint32_t(z)>=s.h || (!dx && !dz))return;
-        outward=uint32_t(z)*s.w+uint32_t(x);
-        original=cap;
-        double stride=s.step*(dx && dz?1.41421356:1.);
-        drop=float(.40*stride);
-        if(dozer){
-            x=int(id%s.w)-dx;z=int(id/s.w)-dz;
-            if(uint32_t(x)>=s.w || uint32_t(z)>=s.h)return;
-            inward=uint32_t(z)*s.w+uint32_t(x);
-            // Full ground outside alone does not justify an unsupported
-            // near-vertical face. Limit extra settling by the lower side
-            // and by distance from the tread. Never raise the inner cell.
-            double t=distance-stride;t=t<0?0:t>1?1:t;
-            innerRise=float((2.44-1.12*t)*stride);
-            ceiling=original+.42f*taper(distance);
-            return;
-        }
-        // Leave a rounded lip at the outside edge of the protected track.
-        // Room grows by at most the old ramp's rise over half a metre.
-        const float scale=distance<.25?float(.65+1.4*distance):1.f;
-        ceiling=original+1.60f*scale;
-    }
-    float open(float cap,float top,float support,float inside=-1.e30f) const {
-        if(top<original-.08f)return original; // bank excavated
-        if(top<cap-.025f)return cap;
-        float target=support-drop;
-        if(innerRise>0 && target>inside+innerRise)target=inside+innerRise;
-        if(target>ceiling)target=ceiling;
-        if(target-cap<.020f)return cap;
-        return target>cap+.10f?cap+.10f:target;
-    }
-};
-struct SideCell {
-    uint32_t slot,id;
-    float cap;
-    BankMotion motion;
-    BankRoom room;
 };
 struct Frame {
-    // A separate budget prevents tall piles from evicting wheel contacts.
-    SideCell sides[maxSides];
-    uint32_t sideCount;
-    bool blend,damping,settling,bankChanged;
-    uint32_t opened,aboveProfile,dozerEdges;
-    uint32_t watching,pulses,limited,pulseId;
-    float pulseLow,pulseHigh;
+    Area areas[maxSlots];
+    uint32_t areaCount;
+    bool blend,damping,settling;
     Site site;
     uint32_t count,held,rollers,exits,paired;
     Stop stops[maxSlots];
     Cell cells[maxCells];
     uint16_t table[maxCells*2];
     void begin(const Site& now){
-        site=now;count=held=rollers=sideCount=exits=paired=0;
-        watching=pulses=limited=opened=aboveProfile=dozerEdges=0;bankChanged=false;
+        site=now;count=held=rollers=areaCount=exits=paired=0;
         memset(table,0,sizeof table);
     }
     Cell* find(uintptr_t key,uint32_t id,bool create=false){
@@ -409,7 +282,7 @@ struct Frame {
                 if(!create || count>=maxCells)return nullptr;
                 auto& row=cells[count++];
                 handle=uint16_t(count);
-                row={key,id,0,0,1.e30f,0.f,false,false,0.f,0.f};
+                row={key,id,0,0,1.e30f,0.f,false};
                 return &row;
             }
             auto& row=cells[handle-1];
@@ -426,58 +299,158 @@ struct Request {
     uint8_t flags[4];
 };
 static_assert(sizeof(Request)==20 && offsetof(Request,y)==12);
-struct Loose {
-    // One sparse height lookup per cell above the occupied tracks or the chassis.
-    struct Region {uint32_t id;float minimum,current;bool sampled;};
-    uint16_t table[maxCells*2];
-    Region regions[maxCells];
-    uint32_t size;
-    uintptr_t world;
-    uint32_t tick;
+// Before the native sort, offer a backed conversion to a lower neighboring
+// column if the proposed layer would make a steep face. Neither a renderer
+// nor a synthetic soil source. The game still owns consumption and pressure.
+struct Bank {
+    struct Column {
+        uint32_t id;
+        float top,room,planned;
+        bool valid,under;
+    };
+    static constexpr uint32_t budget=4096;
+    Column columns[maxSides];
+    uint16_t table[maxSides*2];
+    struct Move {uint32_t index,id;};
+    Move moves[budget];
+    Site site;
+    View<float> a,b;
+    uint32_t count,checks,lookups;
     bool visited;
-    uint8_t defer[maxRefs];
-    Region* find(uint32_t id,bool create){
-        uint32_t p=id*2654435761u;
-        p^=p>>16;
-        for(unsigned n=0;n<64;++n,++p){
-            auto& h=table[p%(maxCells*2)];
-            if(!h){
-                if(!create || size>=maxCells)return nullptr;
-                h=uint16_t(++size);regions[h-1]={id,1.e30f,0.f,false};
+    void begin(const Site& s){site=s;visited=false;}
+    void finish(){site.world=0;visited=false;}
+    Column* column(uint32_t id,const Layout& l,Surface get,Frame& f,const bool* active){
+        uint32_t h=id*2654435761u;
+        h^=h>>16;
+        for(unsigned probe=0;probe<64;++probe,++h){
+            auto& ref=table[h%(maxSides*2)];
+            if(ref){
+                auto& c=columns[ref-1];
+                if(c.id==id)return c.valid?&c:nullptr;
+                continue;
             }
-            auto& r=regions[h-1];
-            if(r.id==id)return &r;
+            if(count==maxSides)return nullptr;
+            auto& c=columns[count++];
+            ref=uint16_t(count);
+            c={id,0,0,0,false,false};
+            Point pos{(site.ox+.5+id%site.w)*site.step,0,(site.oz+.5+id/site.w)*site.step,0};
+            bool local=false;
+            for(unsigned i=0;i<f.areaCount;++i){
+                if(++checks>262144)return nullptr;
+                auto& area=f.areas[i];
+                if(!active[area.slot] || !area.inRange(pos))continue;
+                local=true;
+                auto held=f.find(f.stops[area.slot].key,id);
+                if(held && held->held){c.under=true;break;}
+            }
+            if(!local)return nullptr;
+            auto p=get(site.world+l.ground,id);
+            if(!p)return nullptr;
+            c.top=p[0]+p[4]+p[5]+p[6]+p[7];
+            float tool=site.limits.get(id),x=a.get(id),z=b.get(id);
+            if(!height(c.top) || !(tool==tool && x==x && z==z))return nullptr;
+            c.room=fminf(tool,fminf(x,z));
+            c.planned=c.top;c.valid=true;
+            return &c;
         }
         return nullptr;
     }
-    void finish(){world=0;size=0;visited=false;}
-    void begin(const Site& now){
-        finish();memset(table,0,sizeof table);
-        world=now.world;tick=now.tick;
+    // A local height test, never a pressure limit. Each proposed layer
+    // must fit the existing slope on the low side, including a loaded
+    // tread that cannot itself accept any more soil.
+    template<class Action> void neighbors(uint32_t id,Action visit){
+        int x=int(id%site.w),z=int(id/site.w);
+        for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+            if(!(dx||dz) || uint32_t(x+dx)>=site.w || uint32_t(z+dz)>=site.h)continue;
+            visit(uint32_t(z+dz)*site.w+uint32_t(x+dx),site.step*(dx && dz?1.41421356f:1.f));
+        }
     }
-    void add(uint32_t id,float minimum){
-        auto r=find(id,true);
-        if(r && r->minimum>minimum){r->minimum=minimum;}
+    uint32_t settle(uintptr_t world,const Layout& l,const Settlement& path,Surface get,
+                    Frame& f,const bool* active,bool spill){
+        if(!world || world!=site.world || visited || !path.ready() ||
+           !path.limitA || !path.limitB || !f.areaCount || site.step>.50f)return 0;
+        visited=true;
+        if(fetch<uint32_t>(world+l.tick)!=site.tick)return 0;
+        View<Request> rows{};
+        if(!rows.open(world+path.queue,maxRefs) || !rows.size ||
+           !a.open(world+path.limitA,site.limits.size) || !b.open(world+path.limitB,site.limits.size) ||
+           a.size!=site.limits.size || b.size!=site.limits.size)return 0;
+        // Validate the complete list before committing any change. Do not
+        // change grain IDs, material, height, flags, count or list ownership.
+        for(uint32_t i=0;i<rows.size;++i){
+            auto q=rows.get(i);
+            if(q.id>=site.limits.size || !height(q.y))return 0;
+        }
+        memset(table,0,sizeof table);count=checks=lookups=0;
+        const float layer=.00125f/(site.step*site.step);
+        const float grade=f.damping?.55f:.70f;
+        auto read=[&](uint32_t id){++lookups;return column(id,l,get,f,active);};
+        auto fits=[&](Column& c){
+            const float next=c.planned+layer;
+            if(next>c.room+1.e-5f)return false;
+            bool ok=true;
+            neighbors(c.id,[&](uint32_t id,float run){
+                if(!ok)return;
+                auto other=read(id);
+                if(other && next>other->planned+grade*run+1.e-5f)ok=false;
+            });
+            return ok;
+        };
+        uint32_t n=0;
+        for(uint32_t i=0;i<rows.size && i<budget && count<maxSides && checks<262144 && lookups<150000;++i){
+            auto q=rows.get(i);
+            auto origin=read(q.id);
+            if(!origin || q.y<origin->top-.12f || q.y>origin->top+2.5f)continue;
+            const bool blocked=origin->planned+layer>origin->room+1.e-5f;
+            if(blocked && (!spill || !origin->under))continue;
+            if(fits(*origin)){origin->planned+=layer;continue;}
+            // Search outwards through the closest open cells first. A
+            // second row can accept soil when the row beside a track is
+            // already at grade. Do not jump a blocked tool or a high bank.
+            constexpr int reach=5,diameter=reach*2+1;
+            Column* frontier[diameter*diameter]={origin};
+            bool seen[diameter*diameter]{};
+            seen[reach*diameter+reach]=true;
+            unsigned start=0,end=1;
+            Column* best=nullptr;
+            const int x0=int(q.id%site.w),z0=int(q.id/site.w);
+            for(int pass=0;pass<reach && start<end && !best;++pass){
+                const unsigned last=end;
+                float score=1.e30f;
+                while(start<last){
+                    auto cursor=frontier[start++];
+                    neighbors(cursor->id,[&](uint32_t id,float run){
+                        int dx=int(id%site.w)-x0,dz=int(id/site.w)-z0;
+                        auto& used=seen[(dz+reach)*diameter+(dx+reach)];
+                        if(used || (dx*dx+dz*dz)*site.step*site.step>1.5625f)return;
+                        auto c=read(id);
+                        if(!c || c->planned+layer>c->room+1.e-5f ||
+                           c->planned+layer>q.y+allowance ||
+                           c->planned>cursor->planned+grade*run+allowance)return;
+                        used=true;frontier[end++]=c;
+                        float cost=c->planned+site.step*grade*.10f*float(dx*dx+dz*dz);
+                        if(cost<score && fits(*c)){score=cost;best=c;}
+                    });
+                }
+            }
+            if(best){
+                moves[n++]={i,best->id};
+                best->planned+=layer;
+            }else if(!blocked)origin->planned+=layer;
+        }
+        for(uint32_t i=0;i<n;i++)
+            memcpy((void*)rows.at(moves[i].index),&moves[i].id,sizeof(uint32_t));
+        return n;
     }
 };
+
 struct Guard {
-    Loose loose;
+    Bank bank;
     Frame frames[2];
     unsigned current;
     Overrides changes;
-    void reset(){loose.finish();frames[current].site.world=0;frames[current].held=0;}
+    void reset(){bank.finish();frames[current].site.world=0;frames[current].held=0;}
     Frame& last(){return frames[current];}
-    // Evaluated only for the first diagnostic after acquisition.
-    static uint32_t rearEdges(const Frame& f){
-        uint32_t count=0;
-        for(uint32_t i=0;i<f.sideCount;i++){
-            const auto& v=f.sides[i];
-            const auto& stop=f.stops[v.slot];
-            if(stop.rear && !stop.leaving &&
-               stop.rear*stop.pose.longitudinal(cellCenter(f.site,v.id))>stop.pose.half+.50)++count;
-        }
-        return count;
-    }
     void release(uintptr_t world,const Layout& l){
         if(world && last().site.world==world && last().held)*(uint8_t*)(world+l.dirty)=1;
         reset();
@@ -488,256 +461,65 @@ struct Guard {
         top=p[0]+p[4]+p[5]+p[6]+p[7];
         return height(top);
     }
-    // Estimate each track from the segments between adjacent rollers.
-    // A second elevated-only band can cross the chassis, but that band
-    // has no ground cap and cannot stop terrain filling an actual gap.
-    static double separation(Point p,Point a,Point b){
-        double x=b.x-a.x,z=b.z-a.z,d=x*x+z*z;
-        double t=d>0?((p.x-a.x)*x+(p.z-a.z)*z)/d:0;
-        t=t<0?0:t>1?1:t;
-        return horizontal(p,{a.x+t*x,0,a.z+t*z,0});
-    }
-    static float relief(double d2){
-        // The load strip stays level. The outer 20 cm is a transition
-        // allowing up to four 20 mm grains where the game has room.
-        double t=(d2-.30*.30)/(.50*.50-.30*.30);
-        if(t<=0)return 0;
-        if(t>=1)return .08f;
-        return float(.08*t*t*(3-2*t));
-    }
-    bool strip(Frame& f,uint32_t slot,Point a,Point b,bool body,
-               const Layout& l,Surface get,uint32_t& accepted){
-        const Site& site=f.site;
-        const auto key=f.stops[slot].key;
-        const double radius=body?.34:.62;
-        double ax=a.x/site.step-site.ox,az=a.z/site.step-site.oz;
-        double bx=b.x/site.step-site.ox,bz=b.z/site.step-site.oz;
-        if(!(ax>=-64 && ax<site.w+64 && bx>=-64 && bx<site.w+64 &&
-             az>=-64 && az<site.h+64 && bz>=-64 && bz<site.h+64))return true;
-        int r=int(radius/site.step)+1;
-        int x0=int(ax<bx?ax:bx)-r,x1=int(ax>bx?ax:bx)+r;
-        int z0=int(az<bz?az:bz)-r,z1=int(az>bz?az:bz)+r;
-        for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
-            if(uint32_t(x)>=site.w || uint32_t(z)>=site.h)continue;
-            Point center{(site.ox+.5+x)*site.step,0,(site.oz+.5+z)*site.step,0};
-            double d2=separation(center,a,b);
-            if(d2>radius*radius)continue;
-            uint32_t id=uint32_t(z)*site.w+uint32_t(x);
-            auto c=f.find(key,id);
-            float top;
-            if(c && c->loose)top=c->base;
-            else if(!sample(get,site.world+l.ground,id,top))continue;
-            if(!(a.y-top>=-.15 && a.y-top<=1.5 && b.y-top>=-.15 && b.y-top<=1.5))continue;
-            if(!c)c=f.find(key,id,true);
-            if(!c)return false;
-            c->base=top;c->slot=slot;
-            float minimum=body?.55f:.16f;
-            if(!c->loose || c->clearance>minimum)c->clearance=minimum;
-            c->loose=true;
-            if(body || d2>.50*.50)continue;
-            float extra=relief(d2);
-            // Respect the tighter initial pressure at a loaded edge.
-            if(c->lowest<top+extra)extra=c->lowest>top?c->lowest-top:0.f;
-            float cap=top+allowance+extra;
-            if(!c->held || c->cap>cap)c->cap=cap;
-            if(!c->held){c->held=true;c->age=stableTicks;f.held++;accepted++;}
-        }
-        return true;
-    }
-    // Both profiles allow native settlement outside the support area.
-    // The dozer has a wider, curved transition to avoid a vertical step.
-    static constexpr double reach=1.70,dozerReach=3.05;
-    // The same membership test used for the game's blade readings.
-    // Never infer vehicle class from roller count, name or slot number.
-    static bool isDozer(const Site& s,const Layout& l,uintptr_t machine){
-        if(!l.dozers)return false;
-        auto ptr=fetch<uintptr_t>(s.world+l.dozers);
-        View<uintptr_t> group{};
-        if(!pointer(ptr,8) || !group.open(ptr,maxSlots))return false;
-        for(uint32_t i=0;i<group.size;i++)if(group.get(i)==machine)return true;
-        return false;
-    }
-    static float rise(double distance){
-        double run=distance-.50;
-        return float(.08+3.20*run);
-    }
     static Point cellCenter(const Site& s,uint32_t id){
         return {(s.ox+.5+id%s.w)*s.step,0,(s.oz+.5+id/s.w)*s.step,0};
     }
-    bool envelope(Frame& f,uint32_t slot,const Layout& l,Surface surface,Frame* previous){
+    bool track(Frame& f,uint32_t slot,const View<Wheel>& poses,const Layout& l,Surface get,
+               Frame* previous,uint32_t& kept){
+        if(poses.size<6 || poses.size>Tracks::maxRollers)return true;
         auto& stop=f.stops[slot];
-        const auto& shape=stop.pose;
+        if(!previous)stop.size=Size::read(l,stop.key);
+        Tracks shape{};
+        if(!shape.fit(poses,stop.size))return true;
+        stop.seeded=stop.tracked=true;
+        if(!previous || !stop.leaving){
+            stop.anchor=stop.first;
+            stop.travel2=0;
+            for(unsigned i=0;i<shape.count;++i){
+                double length2=horizontal(shape.run[i].a,shape.run[i].b);
+                if(length2>stop.travel2)stop.travel2=length2;
+            }
+        }
         const auto& s=f.site;
-        auto key=stop.key;
-        double x=shape.center.x/s.step-s.ox,z=shape.center.z/s.step-s.oz;
-        if(!(x>=-64 && x<s.w+64 && z>=-64 && z<s.h+64))return true;
-        const double len=shape.length(),width=shape.width();
-        const bool blend=f.blend && !stop.leaving;
-        const double outer=stop.dozer?dozerReach:reach;
-        double extent=shape.rail+(blend?outer:.50);
-        double span=len;
-        if(blend && stop.dozer)span=(stop.rear?shape.half+.50:len)+outer-.50;
-        int rx=int((fabs(shape.ux)*span+fabs(shape.uz)*extent)/s.step)+2;
-        int rz=int((fabs(shape.uz)*span+fabs(shape.ux)*extent)/s.step)+2;
-        uint32_t start=f.sideCount,added=0;
-        bool spare=true;
-        for(int j=int(z)-rz;j<=int(z)+rz;j++)for(int i=int(x)-rx;i<=int(x)+rx;i++){
-            if(uint32_t(i)>=s.w || uint32_t(j)>=s.h)continue;
-            uint32_t id=uint32_t(j)*s.w+uint32_t(i);
-            Point p=cellCenter(s,id);
-            const double axis=shape.longitudinal(p),u=fabs(axis),v=shape.across(p);
-            const bool wrap=stop.wrap(axis);
-            if(u>stop.endLimit(axis)+(blend && wrap?outer-.50:0.) || v>extent)continue;
-            const auto rim=stop.rim(axis,v);
-            const double d=rim.d;
-            bool bank=d>1.e-7;
-            if(bank && (!blend || !spare || (!wrap && v<=width) || d>outer-.50))continue;
-            auto old=previous?previous->find(key,id):nullptr;
-            bool overlap=old && old->held && old->slot==slot;
-            float base;
-            if(overlap)base=old->base;
-            else if(!sample(surface,s.world+l.ground,id,base))continue;
-            if(!overlap && !(shape.center.y-base>=-.15 && shape.center.y-base<=1.5))continue;
-            if(bank){
-                if(f.sideCount==maxSides){spare=false;f.sideCount=start;continue;}
-                auto& edge=f.sides[f.sideCount++];
-                float profile=stop.dozer?BankRoom::initial(d):rise(d+.50);
-                edge={slot,id,base+allowance+profile,{},{}};
-                // Preserve the front and the standard tracked profile.
-                if(f.settling && s.step<=.50f){
-                    if(wrap)edge.room.setup(s,shape,p,id,edge.cap,d,true,rim.end,rim.side);
-                    else if(u<=len-.50)edge.room.setup(s,shape,p,id,edge.cap,v-width,stop.dozer);
-                }
-                if(f.damping && (u<=shape.half+.48 || (wrap && rim.end!=0.)))
-                    edge.motion.start(s.tick,base);
-                continue;
+        for(unsigned k=0;k<shape.count;k++){
+            auto& r=shape.run[k];
+            if(f.blend && f.areaCount<maxSlots){
+                double reach=sqrt(r.wx*r.wx+r.wz*r.wz)+2.;
+                f.areas[f.areaCount++]={slot,r.a,r.dx,r.dz,r.dx*r.dx+r.dz*r.dz,reach*reach};
             }
-            auto c=f.find(key,id,true);
-            if(!c)return false;
-            double margin=v-shape.rail;
-            float extra=margin>.30?relief(margin*margin):0.f;
-            if(c->lowest<base+extra)extra=c->lowest>base?c->lowest-base:0.f;
-            float cap=base+allowance+extra;
-            if(overlap && old->cap<cap)cap=old->cap;
-            c->cap=cap;c->base=base;c->slot=slot;c->held=true;c->age=stableTicks;
-            // Preserve actual on-machine grains. Ground-level and exterior
-            // requests stay with the game. During exit let grains settle
-            // wherever the live, per-cell clearance allows.
-            c->loose=!stop.leaving && u<=shape.half+.48;
-            c->clearance=v<shape.rail-.50?.55f:.16f;
-            ++added;
-        }
-        if(!added){f.sideCount=start;stop={};return true;}
-        f.held+=added;
-        if(!previous){f.rollers+=stop.wheels;f.paired++;}
-        if(stop.leaving)f.exits++;
-        stop.seeded=true;
-        return true;
-    }
-    bool track(Frame& f,uint32_t slot,const View<Wheel>& poses,const Layout& l,Surface get){
-        if(poses.size<10 || poses.size>64)return true;
-        Stop& stop=f.stops[slot];
-        if(Track::fit(poses,stop.pose)){
-            stop.anchor=stop.pose;
-            stop.dozer=f.settling && f.site.step<=.50f && isDozer(f.site,l,stop.key);
-            if(stop.dozer)stop.rear=stop.pose.rearSign(poses);
-            return envelope(f,slot,l,get,nullptr);
-        }
-        // Irregular track layouts keep individual roller protection only.
-        uint32_t nearest[64]{},links=0;
-        Point points[64];
-        for(uint32_t i=0;i<poses.size;i++)points[i]=poses.get(i).p;
-        for(uint32_t i=0;i<poses.size;i++){
-            nearest[i]=i;
-            double best=1.05*1.05;
-            for(uint32_t j=0;j<poses.size;j++){
-                auto p=points[i],q=points[j];
-                double d=horizontal(p,q);
-                if(d>.12*.12 && d<best && q.y-p.y<.55 && p.y-q.y<.55){
-                    nearest[i]=j;best=d;
-                }
-            }
-            if(nearest[i]!=i)links++;
-        }
-        if(links<8 || links*4<poses.size*3)return true;
-        uint32_t accepted=0;
-        for(uint32_t i=0;i<poses.size;i++){
-            if(nearest[i]==i)continue;
-            auto p=points[i],q=points[nearest[i]];
-            double dx=q.x-p.x,dz=q.z-p.z,along=horizontal(p,q);
-            uint32_t across=i;
-            double best=3.8*3.8;
-            for(uint32_t j=0;j<poses.size;j++){
-                if(i==j || nearest[j]==j)continue;
-                auto b=points[j];
-                double d=horizontal(p,b);
-                if(!(b.y-p.y<.55 && p.y-b.y<.55 && d>.12*.12))continue;
-                double dot=dx*(b.x-p.x)+dz*(b.z-p.z);
-                if(j>i && d<1.05*1.05 && dot*dot>.80*d*along){
-                    if(!strip(f,slot,p,b,false,l,get,accepted))return false;
-                }else if(d>1.45*1.45 && d<best && dot*dot<.06*d*along){
-                    across=j;best=d;
-                }
-            }
-            // Only elevated grains above a pair of opposite rollers. Ground
-            // under the machine body always keeps the native clearance.
-            if(across>i && accepted && !strip(f,slot,p,points[across],true,l,get,accepted))return false;
-        }
-        if(accepted){
-            stop.seeded=true;f.rollers+=links;
-        }
-        return true;
-    }
-    static void observeBanks(Frame& f,const Frame& prev,const Layout& l,Surface get){
-        if(!f.damping && !f.settling)return;
-        const auto tick=f.site.tick;
-        for(uint32_t i=0;i<f.sideCount;i++){
-            auto& v=f.sides[i];
-            if(f.stops[v.slot].dozer && !f.stops[v.slot].leaving)++f.dozerEdges;
-            auto& b=v.motion;
-            const bool monitor=b.phase!=BankMotion::disabled;
-            if(!monitor && !v.room.enabled())continue;
-            const float before=b.limit(prev.site.tick,v.cap);
-            if(f.stops[v.slot].leaving){
-                // Retain the last accepted profile while it clears. No
-                // further adjustment once departure starts.
-                b={};v.room={};
-            }else{
-                if(monitor)++f.watching;
-                // Reuse the damping reads. Stagger outward samples over
-                // five ticks and only read the neighbor near a full cell.
-                const auto phase=(tick+v.id)%5;
-                if(tick!=prev.site.tick && (phase==0 || (monitor && phase==2))){
+            double x=(r.a.x+r.dx*.5)/s.step-s.ox,z=(r.a.z+r.dz*.5)/s.step-s.oz;
+            int rx=int((fabs(r.dx)*.5+fabs(r.wx))/s.step)+1;
+            int rz=int((fabs(r.dz)*.5+fabs(r.wz))/s.step)+1;
+            if(!(x>=-rx && x<s.w+rx && z>=-rz && z<s.h+rz))continue;
+            for(int j=int(z)-rz;j<=int(z)+rz;++j)for(int i=int(x)-rx;i<=int(x)+rx;++i){
+                if(uint32_t(i)>=s.w || uint32_t(j)>=s.h)continue;
+                uint32_t id=uint32_t(j)*s.w+uint32_t(i);
+                double sole;
+                if(!r.contains(cellCenter(s,id),sole))continue;
+                auto c=f.find(stop.key,id,true);
+                if(!c)return false;
+                if(c->held)continue;
+                auto old=previous?previous->find(stop.key,id):nullptr;
+                if(old && old->held && old->slot==slot){
+                    c->cap=old->cap;
+                    ++kept;
+                }else{
                     float top;
-                    if(!sample(get,f.site.world+l.ground,v.id,top)){
-                        b={};v.room={};
-                    }else{
-                        if(monitor && b.observe(tick,top)){
-                            if(!f.pulses){
-                                f.pulseId=v.id;f.pulseLow=b.low;f.pulseHigh=b.peak;
-                            }
-                            ++f.pulses;
-                        }
-                        if(phase==0 && v.room.enabled() && b.phase!=BankMotion::holding){
-                            float support,inside=0;
-                            if(top<v.room.original-.08f)v.cap=v.room.original;
-                            else if(top>=v.cap-.025f && v.cap<v.room.ceiling &&
-                                    sample(get,f.site.world+l.ground,v.room.outward,support) &&
-                                    (!v.room.innerRise || sample(get,f.site.world+l.ground,v.room.inward,inside))){
-                                v.cap=v.room.open(v.cap,top,support,inside);
-                            }
-                            if(v.cap>v.room.original){
-                                ++f.opened;
-                                if(top>=v.room.original+.039f)++f.aboveProfile;
-                            }
-                        }
-                    }
+                    if(!sample(get,s.world+l.ground,id,top))continue;
+                    // A suspended roller must not preserve a hollow in the
+                    // terrain. Leave room for solid soil up to its underside.
+                    if(stop.size.radius){
+                        if(sole-top>1.5 || top-sole>.45)continue;
+                        if(sole-top>contactGap)top=float(sole)-allowance;
+                    }else if(sole-top>1.5 || top-sole>.15)continue;
+                    c->cap=top+allowance;
                 }
+                c->held=true;c->slot=slot;c->age=stableTicks;++f.held;
             }
-            const float after=b.limit(tick,v.cap);
-            if(after!=before)f.bankChanged=true;
-            if(after<v.cap)++f.limited;
         }
+        f.rollers+=poses.size;++f.paired;
+        if(stop.leaving)++f.exits;
+        return true;
     }
     bool combine(const Frame& f,const Layout& l){
         const uintptr_t src=f.site.world+l.pressure;
@@ -749,9 +531,6 @@ struct Guard {
         for(uint32_t i=0;i<f.count;i++){
             const auto& c=f.cells[i];
             if(c.held)out[n++]={c.id,c.cap};
-        }
-        for(uint32_t i=0;i<f.sideCount;++i){
-            auto& v=f.sides[i];out[n++]={v.id,v.motion.limit(f.site.tick,v.cap)};
         }
         Vec temp{uintptr_t(out),uintptr_t(out+n),uintptr_t(out+n)};
         changes.original=fetch<Vec>(src);
@@ -783,22 +562,20 @@ struct Guard {
             const Stop* old=continuous && slot<prev.site.machines.size?&prev.stops[slot]:nullptr;
             bool same=old && old->matches(m,poses);
             bool still=Stop::still(m,l,same && old->age==stableTicks);
-            if(old && old->pose.half && (old->leaving || !still || !same) && old->stepOK(m,poses)){
-                Track live{};
-                if(!Track::fit(poses,live) || fabs(live.half-old->pose.half)>.35 ||
-                   fabs(live.rail-old->pose.rail)>.25 || !old->anchor.overlaps(live))continue;
+            if(old && old->tracked && old->close(m,poses,.70) &&
+               (old->leaving || !still || !old->close(m,poses,allowance))){
                 stop=*old;
                 stop.first=poses.get(0).p;stop.last=poses.get(poses.size-1).p;
-                if(live.ux*stop.pose.ux+live.uz*stop.pose.uz<0)stop.rear=-stop.rear;
-                stop.pose=live;stop.leaving=true;stop.rebuilt=true;
-                // Keep supporting the occupied part of the old stop even
-                // with the treads spinning. Sample new ground only on entry.
-                stop.quiet=Stop::still(m,l,false) && horizontal(live.center,old->pose.center)<.000025
+                stop.rebuilt=true;stop.seeded=stop.tracked=false;
+                stop.quiet=Stop::still(m,l,false) && old->close(m,poses,.005)
                     ?old->quiet+(now.tick-prev.site.tick):0;
-                if(stop.quiet>=stableTicks){
-                    stop.leaving=false;stop.quiet=0;stop.anchor=live;
+                stop.leaving=stop.quiet<stableTicks;
+                if(stop.leaving && horizontal(stop.anchor,stop.first)>stop.travel2){
+                    stop={};
+                    continue;
                 }
-                if(!envelope(next,slot,l,surface,&prev))return false;
+                if(!track(next,slot,poses,l,surface,&prev,kept))return false;
+                if(!stop.tracked)stop={};
                 continue;
             }
             if(!still)continue;
@@ -825,36 +602,22 @@ struct Guard {
                     cell->slot=slot;
                 }
             }
-            if(stop.age==stableTicks && !track(next,slot,poses,l,surface))return false;
+            if(stop.age==stableTicks && !track(next,slot,poses,l,surface,nullptr,kept))return false;
         }
         // Carry the original limit across missing contacts. Never use a
         // later surface height as the baseline while the same stop lasts.
-        if(continuous && prev.sideCount){
-            // Prioritize established piles. A newly parked machine can
-            // fall back to the plain track limits if no space remains.
-            uint32_t fresh=next.sideCount;
-            if(fresh>maxSides-prev.sideCount)next.sideCount=0;
-            for(uint32_t i=0;i<prev.sideCount;i++){
-                auto& v=prev.sides[i];
-                if(v.slot>=now.machines.size)continue;
-                auto& stop=next.stops[v.slot];
-                if(!stop.seeded || stop.key!=prev.stops[v.slot].key)continue;
-                if(stop.rebuilt){
-                    if(!stop.leaving)continue;
-                    auto p=cellCenter(now,v.id);
-                    double axis=stop.pose.longitudinal(p),vSide=stop.pose.across(p);
-                    if(stop.wrap(axis)){
-                        if(stop.rim(axis,vSide).d>dozerReach-.50)continue;
-                    }else if(fabs(axis)>stop.pose.length() || vSide>stop.pose.rail+(stop.dozer?dozerReach:reach))continue;
-                }
-                next.sides[next.sideCount++]=v;
-            }
+        if(continuous)for(uint32_t i=0;i<prev.areaCount && next.areaCount<maxSlots;i++){
+            const auto& a=prev.areas[i];
+            if(a.slot>=now.machines.size)continue;
+            const auto& stop=next.stops[a.slot];
+            if(!stop.rebuilt && stop.tracked && stop.key==prev.stops[a.slot].key)
+                next.areas[next.areaCount++]=a;
         }
         if(continuous)for(uint32_t i=0;i<prev.count;i++){
             const auto& c=prev.cells[i];
-            if((!c.held && !c.loose) || c.slot>=now.machines.size)continue;
+            if(!c.held || c.slot>=now.machines.size)continue;
             auto& stop=next.stops[c.slot];
-            if(stop.rebuilt || stop.key!=c.key || stop.age<stableTicks || (!c.held && !prev.stops[c.slot].seeded))continue;
+            if(stop.rebuilt || stop.key!=c.key || stop.age<stableTicks)continue;
             auto dest=next.find(c.key,c.id,true);
             if(!dest)return false;
             if(c.held){if(!dest->held)next.held++;kept++;}
@@ -875,21 +638,19 @@ struct Guard {
             if(!sample(surface,world+l.ground,c.id,top) || c.lowest-top>contactGap || c.lowest-top<-.12f)continue;
             c.cap=top+allowance;c.held=true;c.age=stableTicks;next.held++;
         }
-        observeBanks(next,prev,l,surface);
-        if(next.bankChanged || kept!=next.held ||
-           (prev.site.world==world && (prev.held!=kept || prev.sideCount!=next.sideCount)))
+        if(kept!=next.held || (prev.site.world==world && prev.held!=kept))
             *(uint8_t*)(world+l.dirty)=1;
         if(next.held && fetch<uint8_t>(world+l.dirty) && !combine(next,l))return false;
         current=1-current;
         return true;
     }
     void deposit(uintptr_t world,const Layout& l,bool grainPass=false){
-        loose.finish();
+        bank.finish();
         auto& prev=last();
         if(!prev.held || world!=prev.site.world)return;
         Site now{};
         if(!now.open(world,l) || !now.follows(prev.site))return;
-        if(grainPass)loose.begin(now);
+        if(grainPass && prev.areaCount && prev.settling)bank.begin(now);
         // Validate against the live machine list. Never follow a pointer
         // saved on a prior tick, even if a machine has just been sold.
         for(uint32_t slot=0;slot<prev.site.machines.size;slot++){
@@ -899,59 +660,13 @@ struct Guard {
             auto m=now.machines.get(slot);
             View<Wheel> poses{};
             valid[slot]=m==stop.key && pointer(m,8) && poses.open(m+l.poses,512) &&
-                (stop.pose.half?stop.stepOK(m,poses):(Stop::still(m,l,true) && stop.matches(m,poses)));
-        }
-        for(uint32_t i=0;i<prev.sideCount;i++){
-            auto& v=prev.sides[i];
-            if(!valid[v.slot])continue;
-            float cap=v.cap;
-            if(v.motion.phase==BankMotion::holding && Stop::still(now.machines.get(v.slot),l,true))
-                cap=v.motion.limit(prev.site.tick,cap);
-            changes.lower(now.limits.at(v.id),cap);
+                (stop.tracked?stop.close(m,poses,allowance):(Stop::still(m,l,true) && stop.matches(m,poses)));
         }
         for(uint32_t i=0;i<prev.count;i++){
             const auto& c=prev.cells[i];
-            if(!valid[c.slot])continue;
-            if(c.held)changes.lower(now.limits.at(c.id),c.cap);
-            if(!grainPass || !c.loose)continue;
-            loose.add(c.id,c.base+c.clearance);
+            if(!valid[c.slot] || !c.held)continue;
+            changes.lower(now.limits.at(c.id),c.cap);
         }
-    }
-    // Only the first settling stage that actually runs may inspect this
-    // tick's list. The optional pass consumes requests and hands the rest
-    // to the common pass. The game rebuilds the list on the next tick.
-    uint32_t retain(uintptr_t world,const Layout& l,const Settlement& path,Surface surface){
-        if(!world || loose.visited || world!=loose.world || !loose.size || !path.ready())return 0;
-        loose.visited=true;
-        if(fetch<uint32_t>(world+l.tick)!=loose.tick)return 0;
-        View<Request> rows{};
-        if(!rows.open(world+path.queue,maxRefs) || !rows.size)return 0;
-        uint32_t n=0;
-        for(uint32_t i=0;i<rows.size;++i){
-            auto q=rows.get(i);
-            if(q.id>=last().site.limits.size || !height(q.y))return 0;
-            loose.defer[i]=0;
-            auto r=loose.find(q.id,false);
-            if(!r || q.y<r->minimum || n>=4096)continue;
-            if(!r->sampled){
-                if(!sample(surface,world+l.ground,q.id,r->current))return 0;
-                r->sampled=true;
-            }
-            // Ground-level deposits still run. Only material distinctly
-            // above the ground remains available to the grain colliders.
-            if(q.y>=r->current+.14f){loose.defer[i]=1;++n;}
-        }
-        if(!n)return 0;
-        // Stable compaction of this tick's scratch queue. No allocator or
-        // ownership change. Only accepted requests can retire a live grain.
-        uint32_t out=0;
-        for(uint32_t i=0;i<rows.size;++i)if(!loose.defer[i]){
-            if(out!=i)memcpy((void*)rows.at(out),(const void*)rows.at(i),sizeof(Request));
-            ++out;
-        }
-        const auto end=rows.at(out);
-        memcpy((void*)(world+path.queue+offsetof(Vec,end)),&end,sizeof end);
-        return n;
     }
     bool valid[maxSlots];
 };

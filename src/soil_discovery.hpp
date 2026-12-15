@@ -7,41 +7,24 @@ namespace bucket::soil {
 struct Layout {
     uint32_t mergeSite,merge,depositSite,deposit,getCell;
     uint32_t machines,contacts,speed,tread,ground,width,height,tools,dirty,tick;
-    uint32_t pressure,poses,scale,originX,originZ,dozers;
+    uint32_t pressure,poses,scale,originX,originZ;
+    discovery::Image image;
+    uint32_t wheelDefaults;
     bool ready() const {return mergeSite && depositSite && getCell;}
 };
 
-// Optional. In the same F8 machine report, blade edge and blade ram
-// readings both require membership in the dozer list. Verify the two
-// labels, the common lookup and the pointer comparison it performs.
-inline uint32_t dozerList(const discovery::Image& im,discovery::Span report){
-    const auto blade=im.find(report,"4889f24c89f9|e8........4889c54885c00f84........4c8bb424........4889c2498d8e");
-    if(!blade || !report.contains(blade,96))return 0;
-    auto labeled=[&](uint32_t call,const char* format){
-        for(uint32_t i=call+5;i+7<=call+96;i++){
-            if(im.u8(i)==0x48 && im.u8(i+1)==0x8d && im.u8(i+2)==0x15 &&
-               im.stringAt(im.rodata,i+7+im.u32(i+3),format))return true;
-        }
-        return false;
-    };
-    if(!labeled(blade,"joints lift %.3f pitch %.3f angle %.3f tilt %.3f\nblade_edge %.3f\n"))return 0;
-    constexpr discovery::Pattern ramCall("4889f24c89f9|e8........4885c074..c5ca5a80........488b8c24........c4c1f97ec1c5ca5a80");
-    discovery::Unique matching{};
-    for(uint32_t i=report.begin;i+ramCall.mark+96<=report.end;i++){
-        if(im.at(report,i,ramCall) && labeled(i+ramCall.mark,"rams_kept lift %.2f pitch %.2f tilt %.2f\n"))
-            matching.add(i+ramCall.mark);
-    }
-    const auto ram=matching.get();
-    const auto thunk=im.target(blade);
-    if(!thunk || im.target(ram)!=thunk ||
-       !im.at(im.function(thunk),thunk,"488b89........e9........"))return 0;
-    const uint32_t offset=im.u32(thunk+3), lookup=thunk+12+im.u32(thunk+8);
-    const auto f=im.function(lookup);
-    if(!offset || offset>0x100000 || offset%8 || f.begin!=lookup ||
-       !im.at(f,lookup,"5756534c8b014c8b49084d29c149c1f9034889d6") ||
-       !im.find(f,"31d2498b0cd0") || !im.find(f,"4839f10f84........488d4201") ||
-       !im.find(f,"4889c8c5f8775b5e5fc3"))return 0;
-    return offset;
+// Only read roller dimensions for the game's standard wheel description.
+// The native pressure pass loads the radius and width from the first two
+// fields, and uses width for contact area. Unknown accessors use geometry.
+inline uint32_t defaultWheels(const discovery::Image& im,discovery::Span prep){
+    const auto ref=im.find(prep,"488b13488d0d|........4963f4488b82d00000004839c80f84........");
+    if(!ref || !im.find(prep,"4889d9ff5228c5f9efc0488d15") ||
+       !im.find(prep,"c5fa1080........c4e37921485010c5fa1000c4e37921400410488b034c8b4068") ||
+       !im.find(prep,"c59a599c24........488b83........c4217a100428c53a5ec3"))return 0;
+    auto target=ref+4+im.u32(ref);
+    auto f=im.function(target);
+    return f.begin==target && im.find(f,"488b42284839c8") &&
+        im.find(f,"c5fa1080........c4e37921485010c5fa1000c4e37921400410") ? target : 0;
 }
 
 inline Layout locate(const discovery::Image& im){
@@ -137,7 +120,7 @@ inline Layout locate(const discovery::Image& im){
        l.tick>0x100000 || l.dirty<=l.tick+4 ||
        l.tools<=l.dirty || l.tools>0x100000 || ((l.machines|l.contacts|l.tools|l.ground)&7) ||
        ((l.tick|l.speed|l.width)&3))return {};
-    l.dozers=dozerList(im,debug);
+    l.image=im;l.wheelDefaults=defaultWheels(im,prep);
     return l;
 }
 // Both paths consume the same 20-byte, tick-local conversion requests. One
@@ -145,6 +128,7 @@ inline Layout locate(const discovery::Image& im){
 // common phase. Require agreement between clear, sort and commit paths.
 struct Settlement {
     uint32_t earlySite,early,phaseSite,phase,queue;
+    uint32_t limitA=0,limitB=0;
     bool ready() const {return earlySite && phaseSite && queue;}
 };
 inline Settlement locateSettlement(const discovery::Image& im,const Layout& l){
@@ -171,6 +155,16 @@ inline Settlement locateSettlement(const discovery::Image& im,const Layout& l){
        im.u32(early+10)!=q+40 || im.u32(early+19)!=q || im.u32(early+29)!=q+24 ||
        im.u32(early+38)!=q+32 || im.u32(input)!=q+8 || im.u32(input+7)!=q ||
        im.u32(input+15)!=l.scale)return {};
-    return {early,first,late,phase,q};
+    Settlement result{early,first,late,phase,q};
+    // The optional and common deposit passes must agree on both of their
+    // other clearance grids before we can suggest a neighboring column.
+    const auto x=im.find(d,"498b87|........c5fa100ca8498b87........c5fa1014a8c5f25dc2c5f82ff076");
+    const auto y=im.find(a,"488b86|........c5fe7f8424........c5fe7f8424........c5fe7f8424........c5fa100488488b86........c5fa101488c57a5dea");
+    if(x && y && im.u32(x)==im.u32(y) && im.u32(x+12)==im.u32(y+39) &&
+       im.u32(x)==im.u32(x+12)+48 && !(im.u32(x)&7) &&
+       im.u32(x+12)>l.originZ && im.u32(x)+24<l.machines){
+        result.limitA=im.u32(x);result.limitB=im.u32(x+12);
+    }
+    return result;
 }
 }

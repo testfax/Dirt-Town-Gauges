@@ -5,6 +5,7 @@
 #include "controls.hpp"
 #include "discovery.hpp"
 #include "bucket_rest.hpp"
+#include "wheel_spread.hpp"
 #include <stdlib.h>
 
 namespace {
@@ -260,6 +261,7 @@ bool loaderOwnsReader(uintptr_t address){
 }
 soil::Layout dirt{};
 soil::Settlement settling{};
+soil::WheelSites wheelSites{};
 soil::RestLayout restLayout{};
 // All discovery happens here, before the first subscription or hook.
 // The module is already mapped and relocated by Windows.
@@ -275,6 +277,8 @@ bool resolve(){
     __except(EXCEPTION_EXECUTE_HANDLER){dirt={};}
     __try {settling=soil::locateSettlement(im,dirt);}
     __except(EXCEPTION_EXECUTE_HANDLER){settling={};}
+    __try {wheelSites=soil::locateWheels(im,dirt,settling);}
+    __except(EXCEPTION_EXECUTE_HANDLER){wheelSites={};}
     __try {restLayout=soil::locateRest(im,dirt);}
     __except(EXCEPTION_EXECUTE_HANDLER){restLayout={};}
     if(layout.mallocIAT && layout.freeIAT){
@@ -293,37 +297,93 @@ using SoilStep=void(*)(uintptr_t);
 void *oldMerge=nullptr,*oldDeposit=nullptr;
 void *oldEarly=nullptr,*oldPhase=nullptr;
 volatile LONG grainsOn=0,grainThread=0;
-bool retained=false,sideSeen=false,exitSeen=false,pairedSeen=false,blend=true;
-bool dampBanks=true,watchSeen=false,reportedPulse=false;
-bool settleBanks=true,roomSeen=false,fillSeen=false,dozerSeen=false;
-uint32_t lastPulseTick=0;
-// These two sites are nested in the normal deposit call. Only handle the
-// currently active host or single player pass on its own simulation thread.
-void preserveLoose(uintptr_t site){
+bool placed=false,exitSeen=false,pairedSeen=false,blend=true;
+bool dampBanks=true,settleBanks=true,spill=true;
+// The optional early stage and common stage use the same input. Handle
+// each batch once, only within this simulation thread's deposit call.
+void settleBank(uintptr_t site){
     if(InterlockedCompareExchange(&grainThread,0,0)!=LONG(GetCurrentThreadId()))return;
     __try {
-        auto n=parking.retain(site,dirt,settling,(soil::Surface)(game+dirt.getCell));
-        if(n && !retained){
-            retained=true;
-            ml->Log(MOD,"Dirt Physics deferred %u elevated grain conversions in the first batch at tick %u.",n,parking.loose.tick);
+        auto n=parking.bank.settle(site,dirt,settling,(soil::Surface)(game+dirt.getCell),
+                                   parking.last(),parking.valid,spill);
+        if(n && !placed){
+            placed=true;
+            ml->Log(MOD,"Dirt Physics offered %u real deposits to neighboring cells at tick %u.",n,parking.bank.site.tick);
         }
     } __except(EXCEPTION_EXECUTE_HANDLER){
         InterlockedExchange(&grainThread,0);
         InterlockedExchange(&grainsOn,0);
-        ml->Log(MOD,"Dirt Physics loose grain handling stopped after an invalid request.");
+        ml->Log(MOD,"Dirt Physics neighboring settlement stopped after an invalid request.");
     }
 }
 void earlySettle(uintptr_t site){
-    preserveLoose(site);
+    settleBank(site);
     ((SoilStep)oldEarly)(site);
 }
 void settlePhase(uintptr_t site,uint32_t phase){
-    if(phase==5)preserveLoose(site);
+    if(phase==5)settleBank(site);
     ((void(*)(uintptr_t,uint32_t))oldPhase)(site,phase);
 }
 volatile LONG soilOn=0,soilBusy=0;
 bool guarded=false,tracks=false,capped=false,unavailable=false,guest=false;
+// The loader installs both ends of the wheel transfer. Only the simulation
+// thread that just processed a verified host pressure frame can redirect.
+void *oldWheelLookup=nullptr,*oldWheelFlow=nullptr;
+soil::WheelSpread spread{};
+volatile LONG wheelsOn=0,wheelThread=0;
+bool spreadSeen=false,spreadReady=false,spreadSkipped=false;
+void clearSpread(){
+    InterlockedExchange(&wheelThread,0);
+    spread.reset();
+}
+soil::Tile* wheelLookup(soil::Tile* out,uintptr_t ground,uint32_t id,float y){
+    auto originalLookup=(soil::WheelLookup)oldWheelLookup;
+    auto result=originalLookup(out,ground,id,y);
+    if(InterlockedCompareExchange(&wheelThread,0,0)!=LONG(GetCurrentThreadId()))return result;
+    spread.pending.world=0;
+    const auto& previous=parking.last().site;
+    if(!previous.world || ground!=previous.world+dirt.ground || result!=out || !out)return result;
+    __try {
+        if(!spread.site.world){
+            int player=-1;
+            int session=ml->Session(&player);
+            if(!soil::owner(session,player)){
+                clearSpread();
+                return result;
+            }
+            if(!spread.open(previous,dirt,settling,wheelSites)){
+                if(!spreadSkipped){
+                    spreadSkipped=true;
+                    ml->Log(MOD,"Dirt Physics wheel spread skipped at tick %u. Grid or tread rows unavailable. Retrying next tick.",previous.tick);
+                }
+                return result;
+            }
+            if(!spreadReady){
+                spreadReady=true;
+                ml->Log(MOD,"Dirt Physics wheel spread active at tick %u, %u tread runs.",spread.site.tick,spread.used);
+            }
+        }
+        if(spread.active && out->id==id && spread.site.tick==soil::fetch<uint32_t>(previous.world+dirt.tick))
+            spread.redirect(*out,ground,y,(soil::Surface)(game+dirt.getCell),originalLookup,dampBanks);
+    } __except(EXCEPTION_EXECUTE_HANDLER){
+        clearSpread();
+        InterlockedExchange(&wheelsOn,0);
+        ml->Log(MOD,"Dirt Physics wheel spread stopped after an invalid lookup.");
+    }
+    return result;
+}
+void wheelFlow(uintptr_t world,uint32_t id,float y,void* cell,void* state,float arg6,float amount,float arg8,void* direction){
+    uint32_t selected=id;
+    if(InterlockedCompareExchange(&wheelThread,0,0)==LONG(GetCurrentThreadId()))
+        selected=spread.pending.take(world,id,y);
+    ((soil::WheelFlow)oldWheelFlow)(world,selected,y,cell,state,arg6,amount,arg8,direction);
+    if(selected!=id && !spreadSeen){
+        spreadSeen=true;
+        ml->Log(MOD,"Dirt Physics redirected wheel soil off a peak at tick %u, cell %u to %u.",spread.site.tick,id,selected);
+    }
+}
 void soilFault(){
+    clearSpread();
     InterlockedExchange(&grainThread,0);
     InterlockedExchange(&soilOn,0);
     parking.reset();
@@ -334,10 +394,12 @@ void undoSoil(){
     __except(EXCEPTION_EXECUTE_HANDLER){soilFault();}
 }
 void beforeSoil(uintptr_t site,bool merge){
+    if(merge)clearSpread();
     __try {
         int player=-1;
         int session=ml->Session(&player);
         if(!soil::owner(session,player)){
+            clearSpread();
             parking.reset();
             if(!guest)ml->Log(MOD,"Dirt Physics passive on this client. The host owns the ground.");
             guest=true;
@@ -351,6 +413,8 @@ void beforeSoil(uintptr_t site,bool merge){
                 unavailable=true;
                 return;
             }
+            if(InterlockedCompareExchange(&wheelsOn,0,0))
+                InterlockedExchange(&wheelThread,LONG(GetCurrentThreadId()));
             if(!tracks && parking.last().rollers){
                 tracks=true;
                 ml->Log(MOD,"Dirt Physics anchored tracks at tick %u. Rollers %u, total protected cells %u.",
@@ -358,40 +422,11 @@ void beforeSoil(uintptr_t site,bool merge){
             }
             if(!pairedSeen && parking.last().paired){
                 pairedSeen=true;
-                ml->Log(MOD,"Dirt Physics underbody protection ready at tick %u.",parking.last().site.tick);
+                ml->Log(MOD,"Dirt Physics tread-only protection ready at tick %u. Both ends and center gap open.",parking.last().site.tick);
             }
             if(!exitSeen && parking.last().exits){
                 exitSeen=true;
                 ml->Log(MOD,"Dirt Physics drive-off protection active at tick %u.",parking.last().site.tick);
-            }
-            if(!sideSeen && parking.last().sideCount){
-                sideSeen=true;
-                ml->Log(MOD,"Dirt Physics compact pile blend active at tick %u. Exterior cells %u.",
-                        parking.last().site.tick,parking.last().sideCount);
-            }
-            const auto& bank=parking.last();
-            if(!dozerSeen && bank.dozerEdges){
-                dozerSeen=true;
-                ml->Log(MOD,"Dirt Physics dozer bank taper active at tick %u. Exterior cells %u, rear cells %u.",
-                        bank.site.tick,bank.dozerEdges,soil::Guard::rearEdges(bank));
-            }
-            if(!roomSeen && bank.opened){
-                roomSeen=true;
-                ml->Log(MOD,"Dirt Physics bank settling opened at tick %u. Higher ground alongside the track.",bank.site.tick);
-            }
-            if(!fillSeen && bank.aboveProfile){
-                fillSeen=true;
-                ml->Log(MOD,"Dirt Physics bank fill observed at tick %u. Exterior surface above the initial limit.",bank.site.tick);
-            }
-            if(!watchSeen && bank.watching){
-                watchSeen=true;
-                ml->Log(MOD,"Dirt Physics pile damping ready. Monitoring %u cells beside parked tracks.",bank.watching);
-            }
-            if(bank.pulses && (!reportedPulse || bank.site.tick-lastPulseTick>=300)){
-                reportedPulse=true;lastPulseTick=bank.site.tick;
-                auto p=soil::Guard::cellCenter(bank.site,bank.pulseId);
-                ml->Log(MOD,"Dirt Physics pile damping at tick %u. X %.3f Z %.3f, low %.3f m, peak %.3f m. Cells currently limited %u.",
-                    bank.site.tick,p.x,p.z,bank.pulseLow,bank.pulseHigh,bank.limited);
             }
             if(!guarded && parking.last().held){
                 guarded=true;
@@ -400,7 +435,7 @@ void beforeSoil(uintptr_t site,bool merge){
         }else{
             bool loose=InterlockedCompareExchange(&grainsOn,0,0)!=0;
             parking.deposit(site,dirt,loose);
-            if(loose && parking.loose.size)
+            if(loose && parking.bank.site.world)
                 InterlockedExchange(&grainThread,LONG(GetCurrentThreadId()));
             if(!capped && parking.changes.count){
                 capped=true;
@@ -423,7 +458,7 @@ void soilStep(uintptr_t site,bool merge){
         native(site);
     } __finally {
         InterlockedExchange(&grainThread,0);
-        parking.loose.finish();
+        parking.bank.finish();
         undoSoil();
         InterlockedExchange(&soilBusy,0);
     }
@@ -495,7 +530,7 @@ void startSoil(){
         char loose[32]{};
         if(ml->Setting)ml->Setting(MOD,"loose dirt",loose,sizeof loose);
         loose[sizeof loose-1]=0;
-        bool enabled=!*loose || !_stricmp(loose,"on") || !_stricmp(loose,"true") || !strcmp(loose,"1");
+        spill=!*loose || !_stricmp(loose,"on") || !_stricmp(loose,"true") || !strcmp(loose,"1");
         char profile[32]{};
         if(ml->Setting)ml->Setting(MOD,"pile blend",profile,sizeof profile);
         profile[sizeof profile-1]=0;
@@ -508,15 +543,23 @@ void startSoil(){
         if(ml->Setting)ml->Setting(MOD,"bank settling",bank,sizeof bank);
         bank[sizeof bank-1]=0;
         settleBanks=!*bank || !_stricmp(bank,"on") || !_stricmp(bank,"true") || !strcmp(bank,"1");
-        bool grains=enabled && settling.ready() &&
+        bool grains=blend && settleBanks && settling.ready() && settling.limitA && settling.limitB &&
             install(settling.earlySite,settling.early,earlySettle,&oldEarly) &&
             install(settling.phaseSite,settling.phase,settlePhase,&oldPhase);
         InterlockedExchange(&grainsOn,grains?1:0);
-        ml->Log(MOD,"Dirt Physics track edges tapered. Loose grains %s.",
-                grains?"ready":enabled?"unavailable on this layout":"off in settings");
-        if(!blend)ml->Log(MOD,"Dirt Physics pile blend off in settings.");
-        if(blend && settleBanks && !dirt.dozers)
-            ml->Log(MOD,"Dirt Physics dozer list unverified. Using the standard tracked profile.");
+        ml->Log(MOD,"Dirt Physics four-sided ground settlement %s. Width from %s.",
+                grains?"ready":(!blend || !settleBanks)?"off in settings":"unverified layout",
+                dirt.wheelDefaults?"standard roller data when available":"roller estimate");
+        char peaks[32]{};
+        if(ml->Setting)ml->Setting(MOD,"wheel spread",peaks,sizeof peaks);
+        peaks[sizeof peaks-1]=0;
+        bool wantSpread=blend && settleBanks && (!*peaks || !_stricmp(peaks,"on") ||
+            !_stricmp(peaks,"true") || !strcmp(peaks,"1"));
+        bool wheelOK=wantSpread && wheelSites.ready() &&
+            install(wheelSites.flowSite,wheelSites.flow,wheelFlow,&oldWheelFlow) &&
+            install(wheelSites.lookupSite,wheelSites.lookup,wheelLookup,&oldWheelLookup);
+        InterlockedExchange(&wheelsOn,wheelOK?1:0);
+        ml->Log(MOD,"Dirt Physics wheel spread %s.",wheelOK?"ready":wantSpread?"unavailable on this layout":"off in settings");
         char rest[32]{};
         if(ml->Setting)ml->Setting(MOD,"excavator rest",rest,sizeof rest);
         rest[sizeof rest-1]=0;
@@ -536,7 +579,7 @@ void start(){
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v2.1.9 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v2.2.1 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,

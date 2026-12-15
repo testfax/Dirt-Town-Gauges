@@ -1,5 +1,6 @@
 #pragma once
 #include "bucket_rest.hpp"
+#include "wheel_spread.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <vector>
@@ -143,7 +144,7 @@ inline void run(Layout l={},Settlement path={}){
         l.poses=32;l.scale=320;l.originX=324;l.originZ=328;l.pressure=352;
         l.width=300;l.height=304;l.tick=340;l.tools=400;l.dirty=460;
     }
-    if(!path.ready())path={1,2,3,4,l.tools+64};
+    if(!path.ready())path={1,2,3,4,l.tools+64,96,120};
     std::vector<uint64_t> site(path.queue/8+12),machine(l.tread/8+4),other(l.tread/8+4);
     uintptr_t w=uintptr_t(site.data()),m=uintptr_t(machine.data()),m2=uintptr_t(other.data());
     auto world=(uint8_t*)site.data();
@@ -181,7 +182,7 @@ inline void run(Layout l={},Settlement path={}){
         assert(g.prepare(w,l,getCell));
     };
     auto done=[&](){
-        g.loose.finish();g.changes.undo();world[l.dirty]=0;
+        g.bank.finish();g.changes.undo();world[l.dirty]=0;
         assert(!memcmp(&original,(void*)(w+l.pressure),sizeof original));
     };
     auto merged=[&](uint32_t id){
@@ -272,703 +273,409 @@ inline void run(Layout l={},Settlement path={}){
     g.deposit(w,l);assert(!g.changes.count);
     prepare(82);assert(!g.last().held && world[l.dirty]);done();
     g.reset();layers[0]=29.f;
-    // F8 tick 6513: 14 columns and 4 rows on the pile side. Recreate
-    // intermittent contact loss with 16 simulated rollers. Start with no
-    // pressure marks at all, then replay the actual 56 ending heights.
-    constexpr uint32_t edge=258*512+283;
-    const float measured[56]={
-        30.3048f,30.1603f,30.2981f,30.2966f,30.2925f,30.2724f,30.2551f,
-        30.2289f,30.1404f,30.2797f,30.2634f,30.2798f,30.3466f,30.6679f,
-        30.3385f,30.2404f,30.3381f,30.3318f,30.3305f,30.3302f,30.3204f,
-        30.3166f,30.2507f,30.2405f,30.1177f,30.1333f,30.1610f,30.7032f,
-        30.3677f,30.3243f,30.3473f,30.3669f,30.3643f,30.3650f,30.3553f,
-        30.3482f,30.3113f,30.3052f,30.1386f,30.1439f,30.1410f,30.7385f,
-        30.4016f,30.3735f,30.4080f,30.4075f,30.4012f,30.3732f,30.3604f,
-        30.3547f,30.3230f,30.3210f,30.1746f,30.1902f,30.2286f,30.5010f,
-    };
-    Wheel rollers[16]{};Vec rails[16]{};
-    for(unsigned i=0;i<16;i++)rollers[i].p={70.18+.52*(i%8),30.45,i<8?62.875:65.125,0};
-    put(m+l.poses,vec(rollers,16));put(m+l.contacts,vec(rails,16));
-    for(unsigned t=0;t<stableTicks;t++){prepare(t);done();}
-    prepare(stableTicks);
-    assert(g.last().rollers==16 && g.last().held>=112 && merged(256*512+288)<30.002f);
-    assert(merged(265*512+288)==1.e30f);
-    constexpr uint32_t center=256*512+288,core=edge+2*512+5,outside=edge+5*512+5;
-    // Compare the inner strip, both shoulders and a point off the ends.
-    assert(merged(core)<30.002f && merged(outside)==1.e30f);
-    assert(merged(edge+4*512)>30.080f && merged(edge+4*512)<30.082f);
-    assert(Guard::relief(.30*.30)==0 && Guard::relief(.50*.50)==.08f);
-    assert(Guard::relief(.32*.32)<Guard::relief(.40*.40) &&
-           Guard::relief(.40*.40)<Guard::relief(.48*.48));
-    assert(fabs(Guard::separation({1,0,2,0},{0,0,0,0},{3,0,3,0})-.5)<1e-8);
-    assert(Guard::separation({4,0,4,0},{0,0,0,0},{3,0,3,0})==2.);
-    Pair second[56];
-    float parked[56];
-    for(unsigned i=0;i<56;i++){
-        auto id=edge+512*(i/14)+(i%14);
-        parked[i]=merged(id);
-        // The inside shoulder is covered by the underbody. This closes
-        // all 56 measured cells, including those just past an end roller.
-        assert(parked[i]<30.002f);
-        second[i]={id,measured[i]};
-    }
-    done();
-    // Requests above the tracks and chassis should stay loose while
-    // neighboring deposits keep their complete records in native order.
-    Request rows[]={{core,1,2,30.95f,{}},{core,2,3,30.06f,{1,2,3,4}},
-                    {center,3,4,31.2f,{}},{outside,4,5,31.f,{}},{center,5,6,30.35f,{}}};
-    Request copy[5];
-    memcpy(copy,rows,sizeof rows);
-    auto queue=w+path.queue;
-    auto load=[&](bool on=true){
-        memcpy(rows,copy,sizeof rows);put(queue,vec(rows,5));
-        g.deposit(w,l,on);
-    };
-    auto filter=[&](){return g.retain(w,l,path,getCell);};
-    auto unchanged=[&](){
-        assert(fetch<Vec>(queue).end==uintptr_t(rows+5));
-        assert(!memcmp(copy,rows,sizeof rows));
-    };
-    load();
-    assert(filter()==2 && filter()==0);
-    auto result=fetch<Vec>(queue);
-    assert(result.first==uintptr_t(rows) && result.end==uintptr_t(rows+3) &&
-           result.capacity==uintptr_t(rows+5));
-    assert(!memcmp(rows,copy+1,sizeof(Request)) && !memcmp(rows+1,copy+3,2*sizeof(Request)));
-    assert(limits[center]<30.002f && limits[outside]==1.e30f);
-    done();
-    load(false);assert(filter()==0);unchanged();done();
-    load();layers[0]=30.1f;assert(filter()==0);unchanged();layers[0]=29.f;done();
-    load();rows[4].id=512*512;assert(filter()==0);rows[4]=copy[4];unchanged();done();
-    load();put(w+l.tick,stableTicks+1);assert(filter()==0);unchanged();put(w+l.tick,stableTicks);done();
-    load();Vec bad=vec(rows,5);bad.end--;put(queue,bad);
-    assert(filter()==0 && fetch<Vec>(queue).end==bad.end);done();
-    // All or none, plus a burst larger than the per-tick deferral budget.
-    load();put(queue,vec(rows,1));assert(filter()==1 && fetch<Vec>(queue).end==uintptr_t(rows));done();
-    std::vector<Request> burst(4112,copy[0]);
-    load();put(queue,vec(burst.data(),burst.size()));assert(filter()==4096);
-    assert(fetch<Vec>(queue).end==uintptr_t(burst.data()+16));done();
-    puts("PASS. Track edge taper, loose grain selection, current surface, queue checks and fallback.");
-    for(unsigned t=16;t<=6513;t++){
-        rails[0]=(t%17<4)?vec(second,56):Vec{};
-        rollers[0].p.z=62.875-(t>4800?.125:0.);
-        put(m+l.speed,t%50==0?-.01454f:0.f);
-        world[l.dirty]=1;prepare(t);
-        auto id=second[t%56].id;
-        assert(merged(id)==parked[t%56]);
-        done();g.deposit(w,l);
-        assert(limits[256*512+288]<30.002f && limits[265*512+288]==1.e30f);
-        for(unsigned i=0;i<56;i++)assert(limits[second[i].id]==parked[i]);
-        assert(capacity(30.f,limits[core],1)==0);
-        done();
-    }
-    put(m+l.tread,.12f);load();assert(g.changes.count && limits[core]<30.002f);done();
-    prepare(6514);assert(g.last().held && g.last().exits && world[l.dirty]);done();
-    // Re-park on a different height, including a shifted map origin.
-    put(m+l.tread,0.f);put(w+l.originX,4);put(w+l.originZ,-16);rails[0]={};
-    layers[0]=29.25f;
-    for(unsigned t=6515;t<=6530;t++){prepare(t);done();}
-    g.deposit(w,l);
-    auto shifted=core+16*512-4;
-    assert(limits[shifted]>30.25f && limits[shifted]<30.252f && limits[edge]==1.e30f);
-    done();
-    machines[1]=0;prepare(6531);assert(!g.last().held && world[l.dirty]);done();
-    // A diagonal machine must not acquire a rectangular cap. The shoulder
-    // also obeys a tighter measured contact or temporary blade clearance.
-    g.reset();machines[1]=m;layers[0]=29.f;
-    put(w+l.originX,0);put(w+l.originZ,0);
-    const double u=sqrt(.5);
-    for(unsigned i=0;i<16;i++){
-        double along=(int(i%8)-3)*.52, across=i<8?0.:2.25;
-        rollers[i].p={72.125+u*(along-across),30.45,64.125+u*(along+across),0};
-    }
-    constexpr uint32_t shoulder=center-512+1, corner=center-3*512+5;
-    Pair tighter[]={{shoulder,30.005f}};
-    rails[0]=vec(tighter,1);
-    for(unsigned t=0;t<stableTicks;t++){prepare(t);done();}
-    prepare(stableTicks);
-    assert(merged(center)<30.002f && merged(corner)==1.e30f && merged(center+6*512-2)<30.002f);
-    assert(merged(shoulder)>30.005f && merged(shoulder)<30.007f);
-    assert(merged(center-1+512)<merged(shoulder));
-    done();
-    limits[shoulder]=29.99f;
-    g.deposit(w,l,true);
-    assert(limits[shoulder]==29.99f && !g.loose.find(corner,false));
-    done();
-    puts("PASS. Diagonal track shape and stricter pressure and tool limits.");
-    puts("PASS. Empty pressure lists, 56-cell F8 regression, simulated roller motion, release and re-parking.");
-    // F8 tick 14979. Heights are the measured terrain column at x=71.625
-    // (z=65.125 through 68.875). Replay the requested buildup on simulated
-    // flat ground. This tests our inputs to the solver, not its final mesh.
-    static constexpr float actual[]={
-        30.00000f,30.00097f,32.97919f,32.99643f,33.00606f,33.08836f,33.10660f,33.10007f,
-        33.08007f,33.06007f,33.08007f,33.02007f,32.75121f,32.42973f,32.33869f,32.15009f};
-    constexpr uint32_t line=260*512+286,wall=line+2*512,far=line+15*512;
-    auto rampPrepare=[&](uint32_t tick){
-        put(w+l.tick,tick);
-        assert(g.prepare(w,l,getCell,true));
-    };
-    // With a diagonal dozer, the outside of both tracks gets a slope,
-    // while the chassis gap stays at its original grade.
-    g.reset();
-    for(unsigned t=0;t<stableTicks;t++){rampPrepare(t);done();}
-    rampPrepare(stableTicks);
-    assert(g.last().sideCount && merged(center+6*512-2)<30.002f);
-    assert(merged(center-3*512+3)>31.87f && merged(center-3*512+3)<31.88f);
-    assert(merged(center+9*512-9)>31.46f && merged(center+9*512-9)<31.47f);
-    done();limits[shoulder]=1.e30f;
-    g.reset();rails[0]={};
-    for(unsigned i=0;i<16;i++)rollers[i].p={70.18+.52*(i%8),30.45,i<8?62.975:65.025,0};
-    for(unsigned t=0;t<stableTicks;t++){rampPrepare(t);assert(!g.last().sideCount);done();}
-    rampPrepare(stableTicks);
-    auto count=g.last().sideCount;
-    assert(count && count<maxSides && g.last().rollers==16);
-    assert(merged(center)<30.002f && merged(far)==1.e30f);
-    assert(merged(line)<30.002f && merged(line+512)<30.02f);
-    float sideLimit=merged(wall);
-    assert(sideLimit>30.400f && sideLimit<30.402f);
-    done();
-    g.deposit(w,l,true);
-    assert(limits[wall]==sideLimit && limits[center]<30.002f && limits[far]==1.e30f);
-    float previous=actual[0],step=0;
-    for(unsigned i=1;i<16;i++){
-        float cap=limits[line+i*512];
-        float h=cap<actual[i]?cap:actual[i];
-        if(h-previous>step)step=h-previous;
-        previous=h;
-    }
-    assert(actual[2]-actual[1]>2.97f && step<.801f && step>.799f);
-    // The outer profile now permits normal conversions at every height.
-    Request bridge[]={{wall,10,0,32.98f,{}},{wall,11,0,30.02f,{}},{far,12,0,32.15f,{}},
-                      {wall,13,0,30.19f,{}},{center,14,0,30.12f,{}}};
-    put(queue,vec(bridge,5));
-    assert(filter()==0 && !g.loose.find(wall,false));
-    assert(fetch<Vec>(queue).end==uintptr_t(bridge+5));
-    for(unsigned i=0;i<5;i++)assert(bridge[i].grain==10+i);
-    done();
-    assert(limits[wall]==1.e30f);
-    uint32_t priorReads=reads;
-    layers[0]=30.7f;
-    for(unsigned t=16;t<=256;t++){
-        world[l.dirty]=1;rampPrepare(t);
-        assert(g.last().sideCount==count && merged(wall)==sideLimit);
-        done();
-        limits[wall]=30.05f;
-        g.deposit(w,l,true);
-        assert(limits[wall]==30.05f && g.loose.size && !g.loose.find(wall,false));
-        done();assert(limits[wall]==30.05f);limits[wall]=1.e30f;
-    }
-    assert(reads==priorReads);
-    put(m+l.tread,.2f);
-    g.deposit(w,l,true);assert(g.changes.count && limits[line]<30.002f);done();
-    rampPrepare(257);
-    assert(world[l.dirty] && g.last().exits && g.last().held && merged(line)<30.002f);
-    done();
-    put(m+l.tread,0.f);layers[0]=29.f;g.reset();
-    for(unsigned t=0;t<=stableTicks;t++){prepare(t);assert(!g.last().sideCount);done();}
-    g.deposit(w,l,true);assert(limits[wall]==1.e30f && limits[line]<30.002f);done();
-    printf("PASS. F8 tick 14979 profile, modeled largest rise %.3f m -> %.3f m, %u exterior cells.\n",
-           actual[2]-actual[1],step,count);
-    // Tick 15856, grid cell centres from ground.overlay. The snapshot was
-    // stationary, so the following forward and reverse travel is synthetic.
-    // Use the captured surface increases as repeated attempts to settle.
-    struct Attempt {uint32_t id;float surface;};
-    constexpr Attempt buildup[]={
-        {257*512+288,30.45835f}, // between the tracks
-        {256*512+279,30.69036f},  // near the linkage
-        {260*512+279,30.46391f},  // ahead of the first roller
-        {261*512+278,31.11541f},  // behind the blade
-        {261*512+277,31.16151f},
-        {260*512+276,30.49174f},
-        {260*512+275,30.21742f}
-    };
-    auto pose=[&](double dx,double yaw=0.){
-        for(unsigned i=0;i<16;i++){
-            double x=-1.58+3.16*(i%8)/7.,z=i<8?-1.08:1.08;
-            rollers[i].p={72.+dx+x*cos(yaw)-z*sin(yaw),30.45,64.+x*sin(yaw)+z*cos(yaw),0};
-        }
-    };
-    auto acquire=[&](double yaw=0.){
-        pose(0,yaw);g.reset();layers[0]=29.f;rails[0]={};
-        put(m+l.tread,0.f);put(m+l.speed,0.f);
-        for(unsigned t=0;t<=stableTicks;t++){rampPrepare(t);done();}
-        assert(g.last().paired==1 && g.last().held && g.last().sideCount);
-    };
-    unsigned attemptsOnExit=0;
-    for(int dir:{-1,1}){
-        acquire();
-        g.deposit(w,l,true);
-        for(auto v:buildup)assert(limits[v.id]<30.002f);
-        assert(!g.loose.find(wall,false) && !g.loose.find(265*512+286,false));
-        assert(limits[267*512+286]==1.e30f);
-        done();
-        put(m+l.tread,.6f*dir);
-        // Deposit may run between the first throttle input and pressure merge.
-        g.deposit(w,l,true);assert(g.changes.count && limits[center]<30.002f);done();
-        for(unsigned t=16;t<46;t++){
-            rampPrepare(t);
-            assert(g.last().exits==1 && merged(center)<30.002f);
-            done();g.deposit(w,l,true);
-            assert(!g.loose.size && limits[center]<30.002f);
-            done();
-        }
-        put(m+l.speed,1.5f*dir);
-        unsigned released=0;
-        for(unsigned t=1;t<=300;t++){
-            double delta=dir*.025*t;
-            pose(delta);
-            g.deposit(w,l,true);
-            if(t<=260)assert(g.changes.count);
-            done();
-            rampPrepare(t+45);
-            if(t<=260)assert(g.last().exits==1);
-            if(t>=270)assert(!g.last().held && !g.last().sideCount);
-            done();
-            g.deposit(w,l,true);
-            for(auto v:buildup){
-                double x=(v.id%512+.5)*.25;
-                double d=fabs(x-72.-delta);
-                if(d<3.08 && t<=260){
-                    assert(limits[v.id]<30.002f);
-                    assert(capacity(30.f,limits[v.id],int((v.surface-30.f)*50))==0);
-                    attemptsOnExit++;
-                }else if(d>3.40){
-                    assert(limits[v.id]==1.e30f);
-                    ++released;
-                }
-            }
-            done();
-        }
-        assert(released && !g.last().held);
-    }
-    assert(attemptsOnExit>1000);
-    // Stop halfway out. An overlapping contact must never reacquire the
-    // height of the pile. New ground still keeps its existing elevation.
-    acquire();
-    put(m+l.tread,-.4f);
-    layers[0]=29.20f;
-    for(unsigned t=16;t<=35;t++){
-        pose(-.05*(t-15));rampPrepare(t);done();
-    }
-    g.deposit(w,l,true);
-    assert(limits[center]<30.002f && limits[256*512+272]>30.20f && limits[256*512+272]<30.202f);
-    assert(limits[256*512+300]==1.e30f);done();
-    put(m+l.tread,0.f);
-    for(unsigned t=36;t<=55;t++){rampPrepare(t);done();}
-    assert(!g.last().exits && g.last().held);
-    g.deposit(w,l,true);assert(limits[center]<30.002f);done();
-    // Turn in place, then teleport. Neither stale limits nor the original
-    // heading should follow a replaced or respawned machine.
-    put(m+l.tread,.5f);
-    for(unsigned t=56;t<96;t++){pose(-1.,(t-55)*.02);rampPrepare(t);done();}
-    assert(g.last().exits==1);
-    pose(12.);g.deposit(w,l,true);assert(!g.changes.count);done();
-    rampPrepare(96);assert(!g.last().held && world[l.dirty]);done();
-    layers[0]=29.f;
-    printf("PASS. F8 tick 15856, %u simulated underbody deposit attempts, throttle, forward, reverse, turn, re-park and teleport.\n",attemptsOnExit);
-    // The last capture (tick 13312) was taken after departure. Simulate
-    // a range of time series at a cell beside the parked cab. We only
-    // control refill capacity and cannot reconstruct the prior heights.
-    BankMotion test{};
-    test.start(0,30.f);
-    for(unsigned t=1;t<=240;t++)
-        assert(!test.observe(t,30.f+(t%2?.02f:0.f)));
-    for(unsigned t=241;t<360;t++)
-        assert(!test.observe(t,30.f+.01f*(t-240)));
-    for(unsigned t=360;t<450;t++)
-        assert(!test.observe(t,31.19f-.01f*(t-359)));
-    // Single return, a later dump at a new grade, and stale cycles.
-    test.start(0,30.f);
-    assert(!test.observe(1,30.60f) && !test.observe(2,30.50f));
-    assert(!test.observe(3,30.97f) && !test.observe(4,30.87f));
-    assert(!test.observe(190,30.97f) && !test.observe(191,30.87f));
-    // Two slow descents completing at the same level.
-    test.start(0,30.6f);
-    for(unsigned t=1;t<=2;t++){
-        assert(!test.observe(t*10,30.78f));
-        assert(!test.observe(t*10+1,30.72f));
-        assert(!test.observe(t*10+2,30.66f));
-        assert(test.observe(t*10+3,30.60f)==(t==2));
-    }
-    assert(test.limit(23,31.f)<30.602f && test.limit(23,30.5f)==30.5f);
-    BankMotion lateral=test;
-    assert(!lateral.observe(24,30.72f));
-    assert(lateral.limit(24,31.f)>=30.72f && lateral.limit(24,31.f)<30.722f);
-    assert(!lateral.observe(25,30.60f) && lateral.limit(25,31.f)<30.602f);
-    BankMotion cut=test;
-    assert(!cut.observe(24,30.40f) && cut.limit(24,31.f)==31.f);
-    assert(!test.observe(24,30.94f) && test.limit(24,31.f)==31.f);
-
-    constexpr uint32_t cabCell=264*512+286,bladeEnd=264*512+276;
-    static float observed[8]{};
-    static bool missing=false;
-    auto bankCell=[](uintptr_t ground,uint32_t id)->const float*{
-        if(id==cabCell || id==bladeEnd || id==center)
-            return missing && id==cabCell?nullptr:observed;
-        return getCell(ground,id);
-    };
-    auto bankStep=[&](unsigned t,float y,bool enabled=true){
-        put(w+l.tick,t);observed[0]=y;
-        assert(g.prepare(w,l,bankCell,true,enabled));
-    };
-    auto parkBank=[&](bool enabled){
-        g.reset();pose(0.);layers[0]=29.f;rails[0]={};missing=false;
-        put(m+l.tread,0.f);put(m+l.speed,0.f);
-        for(unsigned t=0;t<=stableTicks;t++){bankStep(t,30.f,enabled);done();}
-        assert(g.last().held && (g.last().watching!=0)==enabled);
-        g.deposit(w,l,true);
-        float cap=limits[cabCell];
-        assert(cap>31.8f && cap<31.9f && limits[bladeEnd]==cap);
-        done();
-        return cap;
-    };
-    // Exactly two excursions. The same signal near the blade extension
-    // and under the body must leave their original limits untouched.
-    auto pulses=[&](bool enabled){
-        float cap=parkBank(enabled);
-        unsigned events=0;
-        for(unsigned t=16;t<=45;++t){
-            float y=(t>=21 && t<26) || (t>=31 && t<36)?30.78f:30.60f;
-            bankStep(t,y,enabled);
-            auto& frame=g.last();
-            if(frame.pulses){
-                assert(enabled && frame.pulses==1 && frame.pulseId==cabCell);
-                assert(frame.limited==1 && world[l.dirty]);
-                assert(merged(cabCell)>30.60f && merged(cabCell)<30.602f);
-                assert(merged(center)<30.002f && merged(bladeEnd)==cap);
-                ++events;
-            }
-            if(t<36 || !enabled)assert(!frame.limited);
-            done();g.deposit(w,l,true);
-            assert(limits[center]<30.002f && limits[bladeEnd]==cap);
-            if(!events)assert(limits[cabCell]==cap);
-            else assert(capacity(30.60f,limits[cabCell],9)==0);
-            assert(!g.loose.find(cabCell,false));done();
-            assert(limits[cabCell]==1.e30f);
-        }
-        assert(events==unsigned(enabled));
-        return cap;
-    };
-    // Alternating fill and drain attempts at a fixed spot. Feed accepted
-    // deposits back into the sampled height, with periodic drainage.
-    auto refill=[&](bool enabled){
-        parkBank(enabled);
-        int accepted=0;
-        float level=30.60f;
-        for(unsigned t=16;t<=65;t++){
-            bankStep(t,level,enabled);done();g.deposit(w,l,true);
-            if(t%10==0){
-                int count=capacity(level,limits[cabCell],9);
-                accepted+=count;
-                level+=count*.02f;
-            }
-            if(t%10==5)level=30.60f;
-            done();
-        }
-        return accepted;
-    };
-    assert(refill(false)==45 && refill(true)==18);
-    float baseline=pulses(false);
-    assert(baseline==pulses(true));
-    // Duplicate ticks cannot count as new motion or extend the hold.
-    for(unsigned i=0;i<20;i++){
-        bankStep(45,i%2?30.78f:30.60f);
-        assert(!g.last().pulses && g.last().limited==1);done();
-    }
-    limits[cabCell]=30.45f;
-    g.deposit(w,l,true);assert(limits[cabCell]==30.45f);done();
-    assert(limits[cabCell]==30.45f);limits[cabCell]=1.e30f;
-    float before=30.60f;
-    for(unsigned t=46;t<=108;t++){
-        bankStep(t,30.60f);
-        assert(!g.last().pulses);
-        done();g.deposit(w,l,true);
-        assert(limits[cabCell]>=before && limits[cabCell]<=baseline);
-        before=limits[cabCell];done();
-    }
-    assert(before==baseline && !g.last().limited);
-    pulses(true);missing=true;
-    for(unsigned t=46;t<51;t++){bankStep(t,30.60f);done();}
-    assert(!g.last().limited);missing=false;
-    pulses(true);
-    put(m+l.tread,.5f);
-    g.deposit(w,l,true);
-    assert(limits[cabCell]==baseline && limits[center]<30.002f);done();
-    bankStep(46,30.60f);
-    assert(!g.last().watching && !g.last().limited && g.last().exits==1);
-    assert(merged(cabCell)==baseline && merged(center)<30.002f);done();
-    pulses(true);
-    bankStep(1,30.60f);assert(!g.last().limited && !g.last().watching && world[l.dirty]);done();
-    puts("PASS. Cab pile damping: repeated and ordinary fills, gradual release, native limits, missing samples, movement, reset, opt-out.");
-    // Tick 18017, X 71.625 m. Measured solid heights and counts of
-    // sleeping grains in each 25 cm column. Re-offering them is synthetic.
-    // The game decides how many requests it actually makes.
-    constexpr float recorded[]={29.99743f,29.99727f,30.22497f,31.02498f,31.82497f,32.62497f,33.40402f};
-    constexpr int sleeping[]={96,126,145,116,67,17,0};
-    constexpr uint32_t inner=260*512+286;
-    static float sampleStrip[7][8]{};
-    auto getStrip=[](uintptr_t a,uint32_t id)->const float*{
-        if(id%512==286 && id/512>=260 && id/512<=266)return sampleStrip[id/512-260];
-        return getCell(a,id);
-    };
-    auto playStrip=[&](bool enabled,bool damping){
-        pose(0.);g.reset();layers[0]=29.f;rails[0]={};
-        put(m+l.tread,0.f);put(m+l.speed,0.f);
-        int remaining[7];memcpy(remaining,sleeping,sizeof remaining);
-        for(auto& x:sampleStrip)x[0]=30.f;
-        bool sawRoom=false,sawFill=false;
-        int accepted=0;
-        for(unsigned t=0;t<=180;t++){
-            if(t==16)for(int i=0;i<7;i++)sampleStrip[i][0]=recorded[i];
-            put(w+l.tick,t);
-            assert(g.prepare(w,l,getStrip,true,damping,enabled));
-            auto& f=g.last();
-            if(f.opened)sawRoom=true;
-            if(f.aboveProfile)sawFill=true;
-            if(t<stableTicks){done();continue;}
-            if(f.bankChanged){
-                assert(world[l.dirty] && merged(inner)<30.002f);
-                for(int i=2;i<6;i++)assert(merged(inner+i*512)>=recorded[i]-.0001f);
-            }
-            done();g.deposit(w,l,true);
-            for(int i=0;i<7;i++){
-                auto id=inner+i*512;
-                float& top=sampleStrip[i][0];
-                if(i<2)assert(limits[id]<30.002f);
-                if(t<16)continue;
-                int acceptedHere=capacity(top,limits[id],remaining[i]);
-                if(i<2)assert(!acceptedHere);
-                top+=.02f*acceptedHere;
-                accepted+=acceptedHere;remaining[i]-=acceptedHere;
-            }
-            done();
-            assert(limits[inner]==1.e30f && limits[inner+2*512]==1.e30f);
-        }
-        assert(enabled==sawRoom && enabled==sawFill);
-        if(enabled){
-            assert(sampleStrip[2][0]<31.4f && sampleStrip[2][0]>31.30f);
-            for(int i=2;i<6;i++)assert(sampleStrip[i][0]<sampleStrip[i+1][0]);
-        }
-        // Stricter live tool clearance takes priority and survives cleanup.
-        limits[cabCell]=30.10f;g.deposit(w,l,true);
-        assert(limits[cabCell]==30.10f);done();
-        assert(limits[cabCell]==30.10f);limits[cabCell]=1.e30f;
-        put(m+l.tread,-.4f);put(w+l.tick,181);
-        assert(g.prepare(w,l,getStrip,true,damping,enabled));
-        assert(g.last().exits && !g.last().opened && merged(inner)<30.002f);done();
-        g.deposit(w,l,true);assert(limits[inner]<30.002f);done();
-        return accepted;
-    };
-    assert(playStrip(false,true)==0);
-    int settled=playStrip(true,true);
-    assert(settled>180 && settled<=345 && playStrip(true,false)==settled);
-    BankRoom lip{};
-    Site grid{};grid.w=grid.h=512;grid.step=.25f;
-    Track diagonal{{64.,30.,64.,0},sqrt(.5),sqrt(.5),1.58,1.08};
-    lip.setup(grid,diagonal,{62.,0.,66.,0},264*512+248,30.5f,.25);
-    assert(lip.outward==265*512+247 && lip.drop>.14f && lip.drop<.15f);
-    assert(lip.open(30.5f,30.5f,30.5f)==30.5f); // no higher neighbor
-    assert(lip.open(30.5f,30.2f,32.f)==30.5f); // room still available
-    assert(lip.open(31.5f,30.2f,32.f)==30.5f); // excavated
-    BankRoom border{};
-    border.setup(grid,diagonal,{0.,0.,66.,0},264*512,30.5f,.25);
-    assert(!border.enabled());
-    printf("PASS. F8 tick 18017, %d of 345 exterior grains fit in simulated strip, zero under tracks. Opt-out, diagonal, edge and departure.\n",settled);
-    // F8 tick 28005, X=71.625. At Z=65.625 the track left only
-    // 5.64 mm of soil. One cell farther out the wall was 2.56839 m.
-    // Offer the measured heights on fresh level ground, respecting both
-    // the low inner neighbor and the mod's temporary limits.
-    constexpr float face[]={0.f,.00564f,2.56839f,2.70674f,2.62480f,2.64006f,2.64006f,
-                            2.64006f,2.52006f,2.48006f,2.40005f,2.26005f,1.99196f};
-    constexpr uint32_t columns=sizeof(face)/sizeof(face[0]);
-    static float bank[columns][8]{};
-    auto readFace=[](uintptr_t a,uint32_t id)->const float*{
-        if(id%512==286 && id/512>=261 && id/512<261+columns)return bank[id/512-261];
-        return getCell(a,id);
-    };
-    if(!l.dozers)l.dozers=496;
-    uintptr_t list[]={0,m2,m};
-    Vec dozers=vec(list,3);
-    put(w+l.dozers,uintptr_t(&dozers));
-    auto profile=[&](bool member,bool settle){
-        g.reset();pose(0.);rails[0]={};layers[0]=29.f;
-        put(m+l.tread,0.f);put(m+l.speed,0.f);
-        dozers=vec(list,member?3:2);
-        for(auto& v:bank)v[0]=30.f;
-        for(unsigned tick=0;tick<=180;tick++){
-            put(w+l.tick,tick);
-            assert(g.prepare(w,l,readFace,true,true,settle));
-            if(tick<stableTicks){done();continue;}
-            auto& f=g.last();
-            assert(f.stops[1].dozer==(member && settle));
-            if(tick==stableTicks){
-                assert(bool(f.dozerEdges)==(member && settle));
-                assert(merged(center)<30.002f);
-            }
-            done();g.deposit(w,l,true);
-            assert(limits[center]<30.002f && limits[inner]<30.002f);
-            for(unsigned j=0;j<columns;j++){
-                float& t=bank[j][0];
-                float goal=30.f+face[j],cap=limits[inner+(1+j)*512];
-                if(goal>cap)goal=cap;
-                if(t<goal)t+=goal-t>.08f?.08f:goal-t;
-            }
-            done();
-        }
-        float steepest=0;
-        for(unsigned j=1;j<columns;j++)
-            if(bank[j][0]-bank[j-1][0]>steepest)steepest=bank[j][0]-bank[j-1][0];
-        assert(bank[0][0]==30.f && bank[7][0]>32.40f);
-        if(member && settle){
-            assert(bank[2][0]<30.66f && bank[2][0]>30.60f);
-            assert(bank[3][0]>bank[2][0] && bank[4][0]>bank[3][0]);
-        }
-        put(m+l.tread,.5f);
-        for(unsigned tick=181;tick<250;tick++){
-            pose(-.10*(tick-180));
-            put(w+l.tick,tick);
-            assert(g.prepare(w,l,readFace,true,true,settle));
-            if(tick<206)assert(g.last().exits && merged(center)<30.002f);
-            assert(!g.last().opened);done();
-        }
-        assert(!g.last().held && !g.last().sideCount);
-        return steepest;
-    };
-    const float stockStep=profile(false,true);
-    const float dozerStep=profile(true,true);
-    assert(stockStep>2.35f && dozerStep<.66f);
-    assert(profile(true,false)>1.f);
-    // Keep the square machine's behavior even when it has the exact
-    // same number of rollers and spacing as a dozer.
-    dozers=vec(list,3);
-    Site sampleSite{};sampleSite.world=w;
-    assert(Guard::isDozer(sampleSite,l,m));
-    dozers.end--;
-    assert(!Guard::isDozer(sampleSite,l,m));
-    dozers=vec(list,3);
-    put(w+l.dozers,uintptr_t(0));
-    assert(!Guard::isDozer(sampleSite,l,m));
-    BankRoom turn{};
-    turn.setup(grid,diagonal,{62.,0.,66.,0},264*512+248,30.5f,.25,true);
-    assert(turn.inward==263*512+249 && turn.outward==265*512+247);
-    assert(turn.open(30.5f,30.5f,32.f,29.6f)==30.5f);
-    assert(turn.open(30.5f,30.5f,32.f,30.4f)>30.50f);
-    assert(turn.open(30.5f,30.5f,32.f)==30.5f);
-    printf("PASS. F8 tick 28005, modeled step %.3f m, comparison profile %.3f m. Dozer identification, slope and release.\n",dozerStep,stockStep);
-    // F8 tick 59838. At Z=63.125, two neighbors 25 cm apart differed
-    // by 2.94768 m. Re-offer each cell's measured solid and grain volume
-    // on flat grade. No flow between cells or rendering is simulated.
-    constexpr float rearSurface[][16]={
-        {0.04938f,0.04656f,0.00052f,0.00071f,0.00102f,0.00732f,0.05110f,0.34754f,2.84284f,2.52109f,2.19496f,1.80669f,1.47743f,0.93575f,0.55873f,0.50001f},
-        {0.03364f,0.02453f,0.01896f,-0.00141f,-0.00204f,0.00000f,0.11963f,3.06731f,2.74303f,2.43003f,2.10124f,1.76859f,1.42920f,1.02546f,0.74128f,0.50546f},
-        {0.02924f,0.02030f,0.01256f,0.00003f,0.00000f,0.03697f,0.13953f,2.88439f,2.61316f,2.28120f,1.96861f,1.63925f,1.30608f,1.03669f,0.72326f,0.52274f}
-    };
-    constexpr unsigned grains[][16]={{2,16,84,153,186,182,154,27},{0,47,109,138,172,178,101,6},{8,54,119,125,129,145,83}};
-    static float rearBank[3][16][8]{};
-    auto readRear=[](uintptr_t a,uint32_t id)->const float*{
-        unsigned x=id%512-305,z=id/512-251;
-        if(x<16 && z<3)return rearBank[z][x];
-        return getCell(a,id);
-    };
-    constexpr uint32_t seam=252*512+311;
-    constexpr double angle=20.84*3.141592653589793/180.;
-    const double cosA=cos(angle),sinA=sin(angle);
-    // The rear is opposite the observed blade. Approximate the roller
-    // span from the ends of the recorded pressure footprint.
-    auto rearPose=[&](double distance,bool flip){
-        for(unsigned i=0;i<16;i++){
-            const double along=distance-1.55+3.10*(flip?7-i%8:i%8)/7.,side=i<8?-1.08:1.08;
+    // Recreate two 7-roller tracks on level ground. All four sides,
+    // corners and the open channel have to accept the first solid layer.
+    Wheel rollers[14]{};
+    Vec rails[14]{};
+    put(m+l.poses,vec(rollers,14));put(m+l.contacts,vec(rails,14));
+    auto orient=[&](double angle,double offset=0.){
+        for(int i=0;i<14;++i){
+            double x=(i%7-3)*.5,z=(i<7?-1.:1.);
             auto& r=rollers[i];
-            r.p={74.972+along*cosA-side*sinA,30.50,62.060+along*sinA+side*cosA,0};
-            // Axle from the reported frame quaternion (x, y, z, w).
-            r.basis[0]=1-2*(.8233f*.8233f+.0126f*.0126f);
-            r.basis[1]=2*(-.0019f*.8233f+.0126f*.5674f);
-            r.basis[2]=2*(.0019f*.0126f+.8233f*.5674f);
+            r.basis[0]=float(-sin(angle));r.basis[2]=float(cos(angle));
+            r.p={64.125+x*cos(angle)-z*sin(angle)+offset,30.45,64.125+z*cos(angle)+x*sin(angle),0};
         }
     };
-    auto rearProfile=[&](bool flip,bool ambiguous){
-        g.reset();rearPose(0,flip);layers[0]=29.f;rails[0]={};
-        dozers=vec(list,3);put(w+l.dozers,uintptr_t(&dozers));
-        put(m+l.tread,0.f);put(m+l.speed,0.f);
-        if(ambiguous){rollers[5].basis[0]*=-1;rollers[5].basis[2]*=-1;}
-        for(auto& row:rearBank)for(auto& v:row)v[0]=30.f;
-        for(unsigned tick=0;tick<=180;tick++){
-            put(w+l.tick,tick);
-            assert(g.prepare(w,l,readRear,true,true,true));
-            if(tick<stableTicks){done();continue;}
-            auto& f=g.last();
-            if(tick==stableTicks){
-                auto& stop=f.stops[1];
-                assert(stop.dozer && (stop.rear!=0)==!ambiguous);
-                assert((Guard::rearEdges(f)>0)==!ambiguous);
-                Point blade{72.398,31.087,61.078,0};
-                assert(ambiguous || stop.rear*stop.pose.longitudinal(blade)<0.);
-                assert(merged(244*512+289)<30.002f); // blade linkage
-                assert(merged(252*512+306)<30.002f); // rear support
-                if(ambiguous)assert(merged(seam)<30.002f);
-                else{
-                    assert(merged(seam)>31.70f && merged(seam+1)<32.22f);
-                    assert(merged(241*512+284)==1.e30f); // beyond blade
-                }
-                unsigned checked=0,corner=0;
-                for(unsigned j=0;j<f.sideCount;j++){
-                    const auto& v=f.sides[j];
-                    if(v.slot!=1)continue;
-                    auto pos=Guard::cellCenter(f.site,v.id);
-                    auto axis=stop.pose.longitudinal(pos);
-                    auto rim=stop.rim(axis,stop.pose.across(pos));
-                    if(!stop.wrap(axis) || !rim.end)continue;
-                    auto d=[&](uint32_t id){
-                        auto pt=Guard::cellCenter(f.site,id);
-                        return stop.rim(stop.pose.longitudinal(pt),stop.pose.across(pt)).d;
-                    };
-                    assert(v.room.enabled() && d(v.room.inward)<rim.d && d(v.room.outward)>rim.d);
-                    assert(v.motion.phase==BankMotion::waiting);
-                    if(rim.side>0.)++corner;
-                    ++checked;
-                }
-                assert(checked>150 && corner>60);
-            }
-            done();g.deposit(w,l,true);
-            assert(limits[252*512+306]<30.002f);
-            for(int z=0;z<3;z++)for(int x=0;x<16;x++){
-                auto& t=rearBank[z][x][0];
-                auto id=(251+z)*512+305+x;
-                float goal=30.f+rearSurface[z][x]+grains[z][x]*.02f;
-                if(goal>limits[id])goal=limits[id];
-                t+=.02f*capacity(t,goal,4);
-            }
-            done();assert(limits[seam]==1.e30f);
-        }
-        float step=rearBank[1][7][0]-rearBank[1][6][0];
-        assert(step>0 && step<.40f);
-        if(ambiguous){
-            assert(rearBank[1][6][0]==30.f);
-            return step;
-        }
-        assert(rearBank[1][6][0]>31.90f && rearBank[1][7][0]>32.20f);
-        for(int x=1;x<16;x++)assert(fabsf(rearBank[1][x][0]-rearBank[1][x-1][0])<.62f);
-        limits[seam]=30.25f;g.deposit(w,l,true);assert(limits[seam]==30.25f);
-        done();assert(limits[seam]==30.25f);limits[seam]=1.e30f;
-        put(m+l.tread,flip?-.5f:.5f);
-        for(unsigned t=181;t<=256;t++){
-            rearPose((flip?1.:-1.)*.10*(t-181),flip);
-            put(w+l.tick,t);assert(g.prepare(w,l,readRear,true,true,true));
-            assert(!g.last().opened);
-            if(t==181)assert(merged(seam)>31.90f && merged(seam)<32.15f);
-            if(t<=199)assert(g.last().exits && merged(248*512+300)<30.002f);
+    auto id=[](int x,int z){return uint32_t((256+z)*512+256+x);};
+    auto held=[&](int x,int z){
+        auto c=g.last().find(m,id(x,z));
+        return c && c->held;
+    };
+    uint32_t tick=100;
+    auto advance=[&](bool blend=true,bool damp=true,bool settle=true){
+        put(w+l.tick,++tick);assert(g.prepare(w,l,getCell,blend,damp,settle));
+    };
+    auto park=[&](bool blend=true,bool damp=true,bool settle=true){
+        g.reset();put(m+l.speed,0.f);put(m+l.tread,0.f);
+        for(unsigned t=0;t<=stableTicks;t++){
+            advance(blend,damp,settle);
+            if(t<stableTicks)assert(!g.last().held);
             done();
         }
-        assert(!g.last().held && !g.last().sideCount);
-        return step;
     };
-    float rearStep=rearProfile(false,false);
-    assert(rearProfile(true,false)==rearStep);
-    rearProfile(false,true);
-    printf("PASS. F8 tick 59838, measured rear step %.3f m, modeled %.3f m. Roller order, corners, blade clearance, ambiguous axles and drive-off.\n",
-           rearSurface[1][7]-rearSurface[1][6],rearStep);
+    orient(0);
+    // Even a native pressure sample beyond an end must not be frozen.
+    Pair front[]={{id(7,4),30.f}};
+    rails[0]=vec(front,1);park();rails[0]={};
+    assert(g.last().held==78 && g.last().paired==1 && g.last().areaCount==2);
+    world[l.dirty]=1;advance();
+    assert(merged(id(6,4))<30.002f && merged(id(7,4))==1.e30f);
+    done();
+    g.deposit(w,l,true);
+    for(int x=-10;x<=10;++x)for(int z=-8;z<=8;++z){
+        bool under=abs(x)<=6 && abs(abs(z)-4)<=1;
+        assert(held(x,z)==under);
+        float h=limits[id(x,z)];
+        assert(under?fabs(h-30.001f)<.00001f:h==1.e30f);
+        assert(capacity(30.f,h,1)==int(!under));
+    }
+    done();
+    assert(limits[id(0,4)]==1.e30f);
+    // An inclined, banked track has a different height at each edge.
+    Run sloped{};double left=0,right=0,sole=0;
+    assert(sloped.setup({-1,1,0,0},{1,1.6,0,0},{.4,.4},{0,.6,.8,0}));
+    assert(sloped.contains(sloped.a,sole));
+    Point middle{sloped.a.x+1.,0,sloped.a.z,0};
+    assert(sloped.contains({middle.x,0,middle.z+.16,0},left));
+    assert(sloped.contains({middle.x,0,middle.z-.16,0},right));
+    assert(fabs(left-right-.24)<.00001);
+    assert(!sloped.contains({sloped.b.x+.001,0,sloped.b.z,0},sole));
+    assert(!sloped.contains({middle.x,0,middle.z+.321,0},sole));
+    assert(!sloped.contains({sloped.a.x-.001,0,sloped.a.z,0},sole));
+    // Check both known data-accessor forms with a mock image. Simulate a
+    // loaded 0.80 m tread at one side and a suspended tread on the other.
+    auto savedLayout=l;
+    std::vector<uint8_t> mock(1024);
+    constexpr uintptr_t base=0x140000000ULL;
+    l.image.bytes=mock.data();l.image.size=uint32_t(mock.size());l.image.base=base;
+    l.image.text={64,384};l.image.rodata={512,1024};l.wheelDefaults=288;
+    put(uintptr_t(mock.data()+512+0xd0),base+l.wheelDefaults);
+    put(uintptr_t(mock.data()+512+0x28),base+80);
+    uint32_t field=(l.tread+15)&~7u;
+    put(m,base+512);
+    uint8_t accessor[]={0x48,0x8d,0x81,0,0,0,0,0xc3};
+    memcpy(mock.data()+80,accessor,sizeof accessor);
+    put(uintptr_t(mock.data()+83),field);
+    put(m+field,.45f);put(m+field+4,.80f);
+    Size dimensions=Size::read(l,m);
+    assert(fabs(dimensions.radius-.45)<1.e-5 && fabs(dimensions.halfWidth-.40)<1.e-5);
+    mock[81]=0x8b;
+    float spec[]={.45f,.8f};put(m+field,uintptr_t(spec));
+    assert(Size::read(l,m).radius==dimensions.radius);
+    mock[87]=0;assert(!Size::read(l,m).radius);mock[87]=0xc3;
+    orient(0);
+    for(int i=7;i<14;i++)rollers[i].p.y+=.40;
+    park();g.deposit(w,l,true);
+    assert(fabs(limits[id(0,-4)]-30.001f)<.00001f);
+    assert(fabs(limits[id(0,4)]-30.40f)<.0001f);
+    assert(limits[id(7,4)]==1.e30f && limits[id(0,2)]==1.e30f);
+    done();l=savedLayout;put(m,uintptr_t(0));
+    // Apply the capture's body rotation to synthetic 7-roller rows.
+    const double qx=-.2765,qy=-.6683,qz=.0546,qw=.6884;
+    Point axle{1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy),0};
+    Point axis{2*(qx*qz+qw*qy),2*(qy*qz-qw*qx),1-2*(qx*qx+qy*qy),0};
+    for(int i=0;i<14;++i){
+        auto& r=rollers[i];double u=i<7?-1.:1.,v=(i%7-3)*.5;
+        r.basis[0]=float(axle.x);r.basis[1]=float(axle.y);r.basis[2]=float(axle.z);
+        r.p={64+u*axle.x+v*axis.x,30+u*axle.y+v*axis.y,64+u*axle.z+v*axis.z,0};
+    }
+    Tracks rolled{};
+    assert(rolled.fit({uintptr_t(rollers),14},dimensions) && rolled.count==2);
+    for(unsigned i=0;i<2;++i){
+        auto& r=rolled.run[i];
+        assert(r.contains({r.a.x+.5*r.dx,0,r.a.z+.5*r.dz,0},sole));
+        assert(!r.contains({r.a.x+1.001*r.dx,0,r.a.z+1.001*r.dz,0},sole));
+    }
+    for(auto& r:rollers)r.basis[1]=0;
+    for(double angle:{.37,1.5707963267948966,2.4,3.141592653589793}){
+        orient(angle);std::swap(rollers[1],rollers[13]);park();
+        assert(g.last().held>40);
+        for(int x=-10;x<=10;x++)for(int z=-10;z<=10;z++){
+            double u=.25*(x*cos(angle)+z*sin(angle)),v=.25*(z*cos(angle)-x*sin(angle));
+            if(fabs(u)>1.50001 || fabs(fabs(v)-1.)>.30001)assert(!held(x,z));
+            if(fabs(u)<1.49999 && fabs(fabs(v)-1.)<.29999)assert(held(x,z));
+        }
+    }
+    // Multiple independent roller rows, without slot or machine IDs.
+    Wheel fourTracks[16]{};
+    for(int i=0;i<16;++i){
+        auto& r=fourTracks[i];r.basis[2]=1;
+        r.p={double(i%4)*.4,4.,double(i/4)*1.5,0};
+    }
+    Tracks shape{};View<Wheel> fourRuns{uintptr_t(fourTracks),16};
+    assert(shape.fit(fourRuns,{.2,.4}) && shape.count==4);
+    fourTracks[3].p.x=NAN;assert(!shape.fit(fourRuns,{}));
+    orient(0);park();
+    put(m+l.tread,.2f);
+    for(int i=1;i<=13;i++){
+        orient(0,.25*i);advance();
+        if(i<=12){
+            assert(g.last().exits==1 && held(i-6,4) && !held(i-7,4));
+            assert(!held(i+7,-4) && !held(i,0));
+        }else assert(!g.last().held);
+        done();
+    }
+    park();assert(held(13,4));
+    orient(0,3.0);advance();done();assert(held(6,4) && !held(19,4));
+    for(unsigned i=0;i<=stableTicks;i++){advance();done();}
+    assert(g.last().stops[1].tracked && !g.last().stops[1].leaving);
+    orient(0,10.);g.deposit(w,l,true);assert(!g.changes.count);done();
+    advance();assert(!g.last().held);done();
+    orient(0);park();
+    machines[1]=0;g.deposit(w,l,true);assert(!g.changes.count);done();machines[1]=m;
+    puts("PASS. Individual treads, 1 mm support, open perimeter and center gap, pitch, roll, rotation, four runs, departure and re-parking.");
+
+    std::vector<float> a(512*512,1.e30f),b(512*512,1.e30f);
+    put(w+path.limitA,vec(a.data(),a.size()));put(w+path.limitB,vec(b.data(),b.size()));
+    // Query per-column solid layers without touching an actual game save.
+    static float grid[512*512][8];
+    auto local=[](uintptr_t,uint32_t cell){
+        assert(cell<512*512);++reads;return (const float*)grid[cell];
+    };
+    for(auto& c:grid)c[0]=30.f;
+    auto place=[&](std::vector<Request>& rows,bool spill=true){
+        auto originalRows=rows;
+        Vec list=vec(rows.data(),rows.size());put(w+path.queue,list);
+        g.deposit(w,l,true);
+        auto settle=[&](){return g.bank.settle(w,l,path,local,g.last(),g.valid,spill);};
+        auto moved=settle();
+        assert(!settle() && !memcmp(&list,(void*)(w+path.queue),sizeof list));
+        unsigned seen=0;
+        for(unsigned i=0;i<rows.size();++i){
+            auto& q=rows[i];auto& prior=originalRows[i];
+            if(q.id!=prior.id){
+                ++seen;assert(q.id<limits.size() && limits[q.id]>grid[q.id][0]+.019f);
+                assert(a[q.id]>grid[q.id][0]+.019f && b[q.id]>grid[q.id][0]+.019f);
+                int x=abs(int(q.id%512)-int(prior.id%512)),z=abs(int(q.id/512)-int(prior.id/512));
+                assert(x*x+z*z<=25);
+            }
+            prior.id=q.id;assert(!memcmp(&prior,&q,sizeof q));
+        }
+        assert(seen==moved);done();return moved;
+    };
+    auto load=[&](uint32_t cell,unsigned n,float y=31.5f){
+        std::vector<Request> batch;
+        for(unsigned i=0;i<n;++i)batch.push_back({cell,i+20,i%3,y,{1,2,3,4}});
+        return batch;
+    };
+    // 68 requests model a 1.36 m column on this 25 cm grid. The F8
+    // capture at tick 156795 has adjacent surfaces of 10.0384 and 8.6894.
+    // Keep actual requests intact. Assume native acceptance only in this model.
+    float worst=0;
+    for(auto source:{id(7,4),id(-7,4),id(0,6),id(0,-6),id(0,2),id(0,-2)}){
+        auto pile=load(source,68);
+        auto changed=place(pile);
+        assert(changed && changed<68);
+        for(auto& q:pile)grid[q.id][0]+=.02f;
+        assert(grid[source][0]>30.f);
+        for(int x=-12;x<=12;x++)for(int z=-12;z<=12;z++){
+            auto cell=id(x,z);auto h=grid[cell][0];
+            if(held(x,z))assert(h==30.f);
+            worst=fmaxf(worst,fmaxf(fabsf(h-grid[cell+1][0]),fabsf(h-grid[cell+512][0])));
+        }
+        for(auto& q:pile)grid[q.id][0]=30.f;
+    }
+    printf("F8 tick 156795 measured difference %.3f m. Modeled 68-grain load, worst adjacent rise %.3f m.\n",10.0384-8.6894,worst);
+    assert(worst<=.141f);
+    // Three fresh dumps. The most crowded column in the capture held
+    // 84 loose grains. Give the model a full new offer on each pass.
+    for(auto source:{id(7,4),id(-7,-4),id(0,6),id(0,-6)}){
+        for(int pass=0;pass<3;++pass){
+            advance();done();
+            auto batch=load(source,84);
+            assert(place(batch)>0);
+            for(auto& q:batch)grid[q.id][0]+=.02f;
+        }
+        float peak=0,volume=0;
+        for(int x=-14;x<=14;x++)for(int z=-14;z<=14;z++){
+            auto cell=id(x,z);float h=grid[cell][0];
+            volume+=h-30.f;
+            if(held(x,z))assert(h==30.f);
+            peak=fmaxf(peak,fmaxf(fabsf(h-grid[cell+1][0]),fabsf(h-grid[cell+512][0])));
+        }
+        assert(fabsf(volume-252*.02f)<.002f);
+        printf("Three simulated 84-grain loads, maximum adjacent rise %.3f m.\n",peak);
+        assert(peak<=.141f);
+        for(int x=-14;x<=14;x++)for(int z=-14;z<=14;z++)grid[id(x,z)][0]=30.f;
+    }
+    auto from=id(7,4),to=id(8,4);
+    grid[from][0]=10.0384f;grid[to][0]=8.6894f;
+    auto face=load(from,1,10.10f);assert(place(face)==1 && face[0].id==to);
+    a[to]=8.69f;face=load(from,1,10.10f);assert(!place(face));a[to]=1.e30f;
+    b[to]=8.69f;assert(!place(face));b[to]=1.e30f;
+    limits[to]=8.69f;assert(!place(face));limits[to]=1.e30f;
+    limits[from]=9.f;assert(!place(face));limits[from]=1.e30f;
+    grid[from][0]=grid[to][0]=30.f;
+    auto under=load(id(6,4),1);assert(!place(under,false));assert(place(under));
+    auto gap=load(id(0,0),1);assert(!place(gap) && gap[0].id==id(0,0));
+    auto bad=load(id(6,4),2);bad[1].id=512*512;assert(!place(bad));
+    bad[1].id=from;bad[1].y=NAN;assert(!place(bad));
+    put(w+path.limitB,Vec{});auto block=load(id(6,4),1);assert(!place(block));
+    put(w+path.limitB,vec(b.data(),b.size()));
+    auto farAway=load(id(25,4),20);reads=0;assert(!place(farAway) && !reads);
+    machines[1]=0;assert(!place(block));machines[1]=m;
+    auto tooMany=load(id(7,4),Bank::budget+20);
+    assert(place(tooMany)>0);
+    assert(g.bank.lookups<152000);
+    for(unsigned i=Bank::budget;i<tooMany.size();i++)assert(tooMany[i].id==id(7,4));
+    auto unchanged=load(id(6,4),1);
+    put(w+path.queue,Vec{0x10000,0x10001,0x10001});
+    g.deposit(w,l,true);assert(!g.bank.settle(w,l,path,local,g.last(),g.valid,true));done();
+    put(w+path.queue,vec(unchanged.data(),unchanged.size()));
+    g.deposit(w,l,true);put(w+l.tick,tick+1);
+    assert(!g.bank.settle(w,l,path,local,g.last(),g.valid,true));done();put(w+l.tick,tick);
+    // Try a deposit on the edge of a site with a nonzero origin.
+    put(w+l.originX,263);put(w+l.originZ,260);
+    orient(0);park();
+    // The tracks themselves are beyond the boundary, so no active support.
+    assert(!g.last().held);
+    put(w+l.originX,262);park();assert(g.last().held);
+    auto outside=load(1,12);place(outside);
+    for(auto& row:outside)assert(row.id%512<7 && row.id/512<6);
+    put(w+l.originX,0);put(w+l.originZ,0);park();
+    // F8 tick 190281. Replay the recorded wheel and tool totals on one
+    // active cell. The neighboring heights are from the first logged
+    // spike, so this is a constrained model, not a recording of physics.
+    WheelSites ws{1,2,3,4,152};
+    if(l.wheelDefaults)ws=locateWheels(l.image,l,path);
+    assert(ws.ready());
+    WheelSpread spread{};
+    std::vector<float> press(512*512,1.e30f);
+    put(w+ws.press,vec(press.data(),press.size()));
+    auto tile=[](uint32_t c){return Tile{c,-1,((c/512)%32)*32+c%32};};
+    auto lookup=[](Tile* out,uintptr_t,uint32_t index,float){
+        *out={index,-1,((index/512)%32)*32+index%32};return out;
+    };
+    auto reloadWheels=[&](){return spread.open(g.last().site,l,path,ws);};
+    assert(reloadWheels() && spread.used==2);
+    auto center=id(7,6);
+    const float atBirth[]={9.454f,9.001f,8.888f,9.707f,11.916f,9.802f,9.896f,9.788f,9.760f};
+    auto ring=[&](int i){return id(6+i%3,5+i/3);};
+    auto resetRing=[&](){
+        for(int i=0;i<9;++i)grid[ring(i)][0]=atBirth[i];
+        press[ring(1)]=8.961f;press[ring(2)]=8.888f;
+    };
+    auto divert=[&](uint32_t index){
+        Tile out=tile(index);
+        auto diff=spread.redirect(out,w+l.ground,10.f,local,lookup,true);
+        assert(diff==(out.id!=index));
+        assert(out.surface(out.id,512));
+        auto target=spread.pending.take(w,index,10.f);
+        assert(target==out.id && spread.pending.take(w,index,10.f)==index);
+        return target;
+    };
+    resetRing();
+    assert(divert(center)==ring(3));
+    grid[center][0]=13.437f;
+    assert(divert(center)==ring(3));
+    // 4 cm from tools stays at the source. Simulate the 3.046 m wheel
+    // contribution in 2 mm increments, measuring all nine columns.
+    grid[center][0]=10.351f+.040f;
+    double moved=0;unsigned countMoved=0;
+    for(int i=0;i<1523;++i){
+        auto to=divert(center);
+        assert(to!=ring(0) && to!=ring(1) && to!=ring(2));
+        auto& h=grid[to][0];float before=h;h+=.002f;
+        moved+=h-before;
+        if(to!=center)++countMoved;
+    }
+    float high=0;
+    for(int i=0;i<9;i++)high=fmaxf(high,grid[ring(i)][0]);
+    assert(countMoved>1350 && fabs(moved-3.046)<.001 && high<10.65f);
+    printf("F8 tick 190281. Measured peak 13.437 m. Modeled 3.046 m wheel input, peak %.3f m, %u of 1523 offers redirected.\n",high,countMoved);
+    // Repeat with uneven, larger pushes. All 3.046 m of wheel input is
+    // preserved. No native flow or subsequent digging is assumed here.
+    for(float step:{.013f,.045f,.090f}){
+        resetRing();grid[center][0]=10.391f;
+        float left=3.046f;double added=0.f;
+        unsigned chunk=0;float peak=0;
+        while(left>0.f){
+            float part=fminf(left,step*(1+chunk%5)/5.f);
+            auto to=divert(center);
+            assert(to!=ring(0) && to!=ring(1) && to!=ring(2));
+            auto& h=grid[to][0];float before=h;h+=part;
+            added+=h-before;left-=part;++chunk;
+        }
+        for(int i=0;i<9;++i)peak=fmaxf(peak,grid[ring(i)][0]);
+        printf("Uneven wheel input up to %.3f m per transfer, peak %.3f m.\n",step,peak);
+        assert(fabs(added-3.046)<.001 && peak<10.7f);
+    }
+    // F8 at the original map origin and recorded body orientation.
+    // Row length/spacing are synthetic. The positions and 3x3 heights
+    // exercise the actual block boundary and map coordinates.
+    {
+        auto oldSite=spread.site;
+        spread.site.oz=-384;
+        spread.site.h=1056;
+        double qx=-.0579,qy=-.8410,qz=-.0509,qw=.5356;
+        Point ax{1-2*(qy*qy+qz*qz),2*(qx*qy+qw*qz),2*(qx*qz-qw*qy),0};
+        Point drive{2*(qx*qz+qw*qy),2*(qy*qz-qw*qx),1-2*(qx*qx+qy*qy),0};
+        for(int i=0;i<2;i++){
+            double across=i?-1.2:1.2;
+            auto at=[&](double along){
+                return Point{36.955+across*ax.x+along*drive.x,9.649+across*ax.y+along*drive.y,
+                             140.223+across*ax.z+along*drive.z,0};
+            };
+            Run& tread=spread.rows[i];
+            assert(tread.setup(at(-1.65),at(1.65),{.40,.40},ax));
+            spread.bands[i]={1,tread.a,tread.dx,tread.dz,horizontal(tread.a,tread.b),1.90*1.90};
+        }
+        constexpr unsigned total=512*1056;
+        std::vector<float> clear(total,1.e30f),pressure(total,1.e30f);
+        spread.site.limits=spread.a=spread.b={uintptr_t(clear.data()),total};
+        spread.press={uintptr_t(pressure.data()),total};
+        constexpr uint32_t origin=(565+384)*512+138;
+        auto exact=Guard::cellCenter(spread.site,origin);
+        assert(exact.x==34.625 && exact.z==141.375);
+        pressure[origin-512]=8.961f;pressure[origin-511]=8.888f;
+        static float samples[9][8];
+        for(int i=0;i<9;++i)samples[i][0]=atBirth[i];
+        auto readCapture=[](uintptr_t,uint32_t c){
+            int x=int(c%512)-138,z=int(c/512)-949;
+            assert(abs(x)<=1 && abs(z)<=1);
+            return (const float*)samples[4+z*3+x];
+        };
+        auto to=spread.pick(w+l.ground,origin,readCapture,true);
+        assert(to!=origin && pressure[to]>100 && !spread.under(to));
+        spread.site=oldSite;
+        assert(reloadWheels());
+    }
+    resetRing();
+    // Leave all 8 neighbors accessible on planar slopes, ridges with
+    // one sloping side and flat terrain. A layer over a tunnel is excluded.
+    for(int i=0;i<9;++i)grid[ring(i)][0]=10.f+float(i%3-1)*.45f+float(i/3-1)*.1f;
+    assert(divert(center)==center);
+    for(int i=0;i<9;++i)grid[ring(i)][0]=10.f;
+    assert(divert(center)==center);
+    grid[center][0]=10.13f;
+    assert(divert(center)==center);
+    resetRing();
+    Tile upper=tile(center);upper.layer=1;
+    assert(!spread.redirect(upper,w+l.ground,10.f,local,lookup,true));
+    auto raisedLayer=[](Tile* out,uintptr_t,uint32_t c,float){
+        *out={c,0,((c/512)%32)*32+c%32};return out;
+    };
+    Tile groundTile=tile(center);
+    assert(!spread.redirect(groundTile,w+l.ground,10.f,local,raisedLayer,true) && groundTile.id==center);
+    assert(!spread.redirect(groundTile,w+l.ground,NAN,local,lookup,true));
+    assert(spread.redirect(groundTile,w+l.ground,10.f,local,lookup,true));
+    assert(spread.pending.take(w+1,center,10.f)==center && !spread.pending.world);
+    press[ring(3)]=9.f;limits[ring(5)]=9.3f;a[ring(6)]=9.f;b[ring(7)]=9.1f;
+    // At the corner of two blocked columns the diagonal cannot be used.
+    assert(divert(center)==center);
+    limits[ring(5)]=1.e30f;
+    const auto side=divert(center);assert(side==ring(8) || side==ring(5));
+    assert(spread.pick(w+l.ground,0,local,true)==0);
+    assert(spread.pick(w+l.ground,512*512,local,true)==512*512);
+    reads=0;
+    assert(divert(id(32,32))==id(32,32) && !reads);
+    spread.offers=4096;assert(divert(center)==center);
+    put(w+ws.press,Vec{});assert(!reloadWheels() && !spread.active);
+    put(w+ws.press,vec(press.data(),press.size()));
+    put(w+l.tick,tick+3);assert(!reloadWheels());
+    put(w+l.tick,tick+1);
+    put(m+l.tread,.8f);assert(reloadWheels() && spread.used==2);
+    orient(0,8.);assert(reloadWheels() && divert(center)==center);
+    machines[1]=0;assert(!reloadWheels());
+    machines[1]=m;put(m+l.tread,0.f);orient(0);put(w+l.tick,tick);
+    for(int i=0;i<9;i++)grid[ring(i)][0]=30.f;
+    a[ring(6)]=b[ring(7)]=1.e30f;
+    puts("PASS. Wheel placement, opposing slopes, tread clearance, alternate layers, handoff, movement, limits and stale frames.");
+    park(false,true,true);assert(!place(block) && held(6,4));
+    park(true,true,false);assert(!place(block) && held(6,4));
     assert(owner(0,-1) && owner(1,0) && !owner(1,1) && !owner(1,-1) && !owner(-1,0));
     g.reset();
+    puts("PASS. Solid fill on four sides and inner edges, queue integrity, slope, pressure, tools, invalid data, settings, host and distance.");
     puts("PASS. 44 F8 cells, 13200 simulated attempts, cap restore, movement, time reset, invalid vectors, host rules.");
 }
 inline void probe(bucket::discovery::Image& im,std::vector<uint8_t>& data){
@@ -987,19 +694,30 @@ inline void probe(bucket::discovery::Image& im,std::vector<uint8_t>& data){
     }
     assert(locateRest(im,l).ready());
     puts("PASS. Coupled grain reaction, sleep report and excavator checks on mapped game. Unsupported sites disable the optional hook.");
-    assert(l.dozers);
-    auto report=im.function(im.find(im.text,"c5ca5a..........c4c1f97ec1c5ca5a..........896c24..c5f910e8c5f25ac9"));
-    auto blade=im.find(report,"4889f24c89f9|e8........4889c54885c00f84........4c8bb424........4889c2498d8e");
-    auto thunk=im.target(blade);
-    assert(blade && thunk && im.u32(thunk+3)==l.dozers);
-    for(auto pos:{blade,thunk+7,thunk+12+im.u32(thunk+8)}){
+    assert(l.wheelDefaults && path.limitA && path.limitB);
+    auto prep=im.function(im.target(l.mergeSite-57));
+    auto ref=im.find(prep,"488b13488d0d|........4963f4488b82d00000004839c80f84........");
+    assert(ref);
+    data.at(ref-1)^=1;
+    auto basic=locate(im);assert(basic.ready() && !basic.wheelDefaults);
+    data.at(ref-1)^=1;
+    auto grids=im.find(im.function(l.deposit),"498b87|........c5fa100ca8498b87........c5fa1014a8c5f25dc2c5f82ff076");
+    assert(grids);
+    data.at(grids)^=8;
+    auto partial=locateSettlement(im,l);assert(!partial.limitA && !partial.limitB && locate(im).ready());
+    data.at(grids)^=8;
+    puts("PASS. Verified wheel geometry, independent clearance grids and safe fallback.");
+    auto wheelLayout=locateWheels(im,l,path);
+    assert(wheelLayout.ready());
+    for(auto pos:{wheelLayout.lookupSite,wheelLayout.flowSite,wheelLayout.lookupSite-3,
+                  wheelLayout.flowSite-191,wheelLayout.flowSite+56,wheelLayout.flowSite+98,
+                  wheelLayout.lookup+20,wheelLayout.flow+12}){
         data.at(pos)^=1;
-        auto basic=locate(im);
-        assert(!basic.dozers && basic.ready() && locateSettlement(im,basic).ready());
-        data[pos]^=1;
+        assert(!locateWheels(im,l,path).ready());
+        data.at(pos)^=1;
     }
-    assert(locate(im).dozers==l.dozers);
-    puts("PASS. Native dozer group and fallback to prior bank limits on incompatible group lookup.");
+    assert(locateWheels(im,l,path).ready());
+    puts("PASS. Wheel transfer sites matched the mapped executable and rejected changed arguments and mismatched branches.");
     run(l,path);
     for(auto pos:{path.earlySite,path.phaseSite,path.phaseSite+15,path.earlySite+10}){
         data.at(pos)^=1;
