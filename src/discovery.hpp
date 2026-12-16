@@ -214,6 +214,12 @@ inline bool stockRows(const Image& im,Profile& p){
     }
     auto lift=rows.get();
     if(!lift)return false;
+    // Match the excavator's own switch section separately from loader controls.
+    const auto horn=lift+19*104;
+    p.excavator.switchRow=p.excavator.switchRow &&
+        im.stringAt(im.rodata,im.ptr(horn),"excavator.horn") &&
+        im.u8(horn+8)==0 && im.u8(horn+9)==9 &&
+        im.stringAt(im.rodata,im.ptr(horn+32),"SWITCHES");
     // The validated loader.lift row is 16. Read the adjacent axis only
     // when its ID, control type, scope and axis all match loader.curl.
     const auto curl=lift+104;
@@ -223,7 +229,9 @@ inline bool stockRows(const Image& im,Profile& p){
 }
 inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     Profile p{};
-    enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,Count};
+    enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,
+          BladePose,Grains,Density,Volume,Cells,Insert,DrivePush,ExcDepth,ExcMass,ScopeMap,BucketWidth,
+          JawPose,ClawGrip,RockMass,RockMap,Count};
     constexpr char filter[]="4883ec588b416085c0780d31c04883c458c3";
     const auto f1=im.entry(filter);
     Query signatures[]={
@@ -242,11 +250,33 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
         Query("56534883ec484889cb|e8........488b13488d4c24204889c6e8"),
         Query("488b442430c5fa7f9c24........4889442420|e8........84c0498b0674..498b5608"),
         Query("4889442428488d8424........4889442420|e8........488b8424........488b8c24........c5fc108424"),
-        Query("4889f1c5f877|e8........84c00f..........",f1)
+        Query("4889f1c5f877|e8........84c00f..........",f1),
+        // Independent stock dozer anchors.
+        Query("c5f8118380140000c5fa10433c4889f24889d9c5fa1183ac140000"),
+        Query("4889c1e8........4c8bb3|........488bb3........4939f60f84........c4413057c931ed"),
+        Query("4883c701e8........488b96|........488b86........c5fb5ac0c4a279b9b422bc000000"),
+        Query("c5d857e44531c9c5fb102d|........4531db48c1ef0448b9a737bde94d6f7ad3480fafc84c8da2bc000000"),
+        Query("4c8b83885b02004489f2418b149085d20f88........4c8bbba05b0200"),
+        Query("498b97885b0200899c24........4889d848c1e3024801da8b0a85c90f88........498b87a05b0200890cb8892a"),
+        Query("c5f81380b4000000|e8........488b8424........488bbc24........4889da488b4c2478c5fa1180bc000000c5fa6f83a0130000"),
+        Query("c4411a5dc9c5f877e8........|488d0d........c53a5cc0e8"),
+        Query("4889e9488d9870e20000|e8........c5fa118424........4889d9"),
+        Query("80f90c0f87........4c8d05........0fb6c9496304884c01c0ffe0"),
+        Query("c5fa109300130000|488d15........4889f1e8........c5fa109304130000c5fa118300130000"),
+        Query("c5fe7f8403e0120000c5fe6f4620c5fe7f840300130000c5fe6f4640c5fe7f840320130000488b83f8130000"),
+        Query("4883bef8130000000f84........4c8bbee80f0000488daf204a0000"),
+        Query("c5ea5a56288b93446d0100c4c1f97ed0|488d0d........c5fb11442428c5fb104748"),
+        Query("41b80000040031d2e8........b90002000048c7830016010001000000488983f0150100")
     };
     static_assert(sizeof signatures/sizeof *signatures==Count);
     scan(im,signatures);
     auto hit=[&](int i){return signatures[i].hits.get();};
+    auto scope=hit(ScopeMap);
+    p.excavator=excavator::probe(im,hit(ExcDepth),hit(ExcMass),scope);
+    auto width=hit(BucketWidth);
+    p.excavator.toolSpec=p.excavator.toolSpec && width &&
+        im.stringAt(im.rodata,width+7+im.u32(width+3),"load_half_width");
+    excavator::attachments(p.excavator,im,width,hit(JawPose),hit(ClawGrip),hit(RockMass),hit(RockMap));
     Span step=tables(im,p,hit(Pose));
     if(!step)return p;
 
@@ -255,6 +285,11 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     meshReader(im,hit(Mesh),p,ownedByLoader);
     hook(im,hit(Draw),p.loaderDrawCall,p.drawParts,"4157415641554154555756534881ec........c5f811b424........c5f811bc24........488b32488b8424");
     p.instruments=drawLayout(im,p);
+    if(p.instruments){
+        p.excavator.grains=blade::grainGrid(im,hit(Grains),hit(Cells),hit(Insert));
+        if(p.excavator.grains)
+            p.dozer=blade::probe(im,hit(BladePose),hit(Grains),hit(Density),hit(Volume),hit(DrivePush));
+    }
 
     hook(im,hit(Hydraulic),p.hydraulicCall,p.hydraulicUpdate,"4157415641554154555756534881ec........c5f811b424........c5f811bc24");
     // The payload is the operand added after the empty tool's virtual mass
@@ -271,7 +306,8 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     }
     if(im.u32(hit(Mode))==im.u32(hit(ModeAgain)))p.playerMode=im.u32(hit(Mode));
     p.autoLevel=hydraulics(im,step,im.function(hit(Pose)),p);
-    if(!p.autoLevel || !p.mallocIAT || !p.freeIAT || !stockRows(im,p))return p;
+    if(!p.mallocIAT || !p.freeIAT || !stockRows(im,p))return p;
+    if(!p.autoLevel && !(p.instruments && p.excavator.marker() && p.excavator.switchRow))return p;
 
     uint32_t menuTarget=0;
     hook(im,hit(Init),p.initSite,p.getRegistry,"41565756534883ec380fb605........84c074..488d05");

@@ -1,8 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "modloader.h"
-#include "display.hpp"
+#include "shelf.hpp"
 #include "controls.hpp"
+#include "excavator.hpp"
 #include "discovery.hpp"
 #include <stdlib.h>
 
@@ -95,7 +96,8 @@ struct Action {
         return ml->KeyPressed(MOD,binding.spec->fallback)!=0;
     }
 };
-Action actions[]={{{&controls::levelSpec}},{{&controls::holdSpec}}};
+Action actions[]={{{&controls::levelSpec}},{{&controls::holdSpec}},{{&controls::depthSpec}}};
+#include "excavator_runtime.hpp"
 void *oldInit=nullptr,*oldPoll=nullptr,*oldDefault=nullptr;
 void *oldMenu=nullptr,*oldContext=nullptr,*oldF1Filter=nullptr;
 volatile LONG contextChecked=0;
@@ -131,6 +133,9 @@ void installSwitches(controls::Registry* reg,controls::Bindings* loaded,bool men
     // Append in display order. Each switch has its own row, defaults,
     // saved device bindings, edge detector and independent fallback.
     for(auto& action:actions){
+        bool depth=action.binding.spec->context==controls::excavatorContext;
+        if(depth && (!digger::markerReady || !layout.excavator.switchRow))continue;
+        if(!depth && !InterlockedCompareExchange(&available,0,0))continue;
         int index=-1;
         __try {
             index=action.binding.add(reg,gameAlloc,gameFree,loaded);
@@ -142,8 +147,8 @@ void installSwitches(controls::Registry* reg,controls::Bindings* loaded,bool men
         }
         auto title=action.binding.spec->title;
         if(index>=0 && index!=before)
-            ml->Log(MOD,"Registered Loader / Switches / %s, row %d (%s).",
-                    title,index,loaded?"existing bindings":"initialization");
+            ml->Log(MOD,"Registered %s / Switches / %s, row %d (%s).",
+                    depth?"Excavator":"Loader",title,index,loaded?"existing bindings":"initialization");
         if(index<0){
             if(!InterlockedExchange(&action.menuLogged,-1))
                 ml->Log(MOD,"%s registration failed. Using the mod shortcut.",title);
@@ -189,15 +194,107 @@ void* pollControls(void* out,const controls::Bindings* bindings,uint8_t context,
         int row=InterlockedCompareExchange(&action.row,0,0);
         if(row<0)continue;
         bool down=false;
-        __try {down=poll.held(row);}
+        __try {down=poll.held(row,action.binding.spec->context);}
         __except(EXCEPTION_EXECUTE_HANDLER){down=false;}
         LONG previous=InterlockedExchange(&action.heldLast,down?1:0);
-        if(context!=controls::loaderContext)InterlockedExchange(&action.pending,0);
+        if(context!=action.binding.spec->context)InterlockedExchange(&action.pending,0);
         else if(down && !previous)InterlockedExchange(&action.pending,1);
     }
     return ((Poll)oldPoll)(out,bindings,context,input,arg5,arg6,arg7,dt);
 }
+blade::Profile dozer{};
+blade::Sampler meter{};
+const blade::Face blankFace=blade::face({});
+blade::Face reading=blankFace;
+Dial shelf{};
+bool shelfEnabled=false;
+volatile LONG fitted=0,faulted=0;
+volatile LONG shelfSubmitted=0,noTag=0,noGroup=0,invalidRig=0,excludedPath=0,drawFault=0;
+bool stockDozer(uintptr_t m){
+    if(!m || read<uintptr_t>(m)!=game+dozer.table)return false;
+    // Same string view as MLApi::MachineName, with no per-draw formatting.
+    return blade::stockName(read<blade::Path>(m+8));
+}
+LONGLONG sliceBudget=0;
+SRWLOCK meterLock=SRWLOCK_INIT;
+void* oldDozer=nullptr;
+using DrawDozer=void(*)(uintptr_t,uintptr_t,const LiveMesh*,uintptr_t,ItemList*);
+void drawDozer(uintptr_t rig,uintptr_t m,const LiveMesh* mesh,uintptr_t context,ItemList* list){
+    size_t prior=list?(uintptr_t(list->end)-uintptr_t(list->first))/sizeof(Item):0;
+    ((DrawDozer)oldDozer)(rig,m,mesh,context,list);
+    __try {
+        if(!shelfEnabled || !m || !mesh || read<uintptr_t>(m)!=game+dozer.table)return;
+        unsigned start;
+        bool stock=stockDozer(m);
+        if(!blade::panel(*mesh,start)){
+            if(stock && !noTag && !InterlockedExchange(&noTag,1))
+                ml->Log(MOD,"Stock dozer draw received a mesh without the shelf. Parts %u, ranges %u.",
+                        unsigned((uintptr_t(mesh->partEnd)-uintptr_t(mesh->parts))/sizeof(LivePart)),
+                        unsigned((uintptr_t(mesh->rangeEnd)-uintptr_t(mesh->ranges))/44));
+            return;
+        }
+        if(!stock){
+            blade::presentPanel(start,list,prior,blankFace,nullptr,false);
+            return;
+        }
+        AcquireSRWLockShared(&meterLock);
+        auto view=reading;
+        ReleaseSRWLockShared(&meterLock);
+        if(view.machine!=m)view=blankFace;
+        Pose anchor{};
+        Frame local{};
+        bool aligned=dozer.grade && blade::liveShelf(m,rig,context,anchor,&local);
+        if(blade::presentPanel(start,list,prior,view,aligned?&anchor:nullptr,true)){
+            if(!shelfSubmitted && !InterlockedExchange(&shelfSubmitted,1)){
+                ml->Log(MOD,"Stock dozer gauges submitted. %u fixed draw slots. Mount uses %s.",
+                        blade::slots,aligned?"grade screen":"body pivot");
+                if(aligned)ml->Log(MOD,"D5 gauge center (forward, left, up) %.3f %.3f %.3f m. Facing seat %.3f, upright %.3f.",
+                        double(local.t.x),double(local.t.y),double(local.t.z),double(local.z.x),double(local.y.z));
+            }
+        }else if(!noGroup && !InterlockedExchange(&noGroup,1)){
+            ml->Log(MOD,"Stock dozer shelf present but no complete gauge draw group at range %u.",start);
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER){
+        if(!InterlockedExchange(&drawFault,1))ml->Log(MOD,"Stock dozer draw data unavailable.");
+    }
+}
+struct Budget {
+    LONGLONG deadline;
+    bool operator()()const{
+        LARGE_INTEGER now{};
+        return !QueryPerformanceCounter(&now) || now.QuadPart>=deadline;
+    }
+};
+// ML_TICK is a main-thread callback. The lock only protects the
+// prepared glyph indices. Sampling and mesh work both run outside it.
+void sampleDozer(uintptr_t site){
+    if(!shelfEnabled || !InterlockedCompareExchange(&fitted,0,0))return;
+    auto before=meter.value;
+    __try {
+        uintptr_t m=site && !InterlockedCompareExchange(&faulted,0,0)?ml->Controlled(site):0;
+        if(m && (!stockDozer(m) || read<int>(site+layout.playerMode)!=2))m=0;
+        if(!m && !before.machine)return;
+        const auto now=GetTickCount64();
+        if(!meter.due(site,m,now))return;
+        LARGE_INTEGER begin{};
+        if(meter.loadDue(site,m,now))QueryPerformanceCounter(&begin);
+        meter.update(site,m,dozer,now,Budget{begin.QuadPart+sliceBudget});
+    } __except(EXCEPTION_EXECUTE_HANDLER){
+        meter={};InterlockedExchange(&faulted,1);
+    }
+    auto value=meter.value;
+    if(value.machine!=before.machine || value.engine!=before.engine ||
+       value.slip!=before.slip || value.hundredths!=before.hundredths){
+        const auto next=blade::face(value);
+        AcquireSRWLockExclusive(&meterLock);
+        reading=next;
+        ReleaseSRWLockExclusive(&meterLock);
+    }
+}
 void tick(uintptr_t site){
+    digger::tick(site);
+    sampleDozer(site);
+    if(!InterlockedCompareExchange(&available,0,0))return;
     auto current=snapshot();
     __try {
         const bool level=actions[0].pressed(),hold=actions[1].pressed();
@@ -238,11 +335,53 @@ using DrawLoader=void(*)(uintptr_t,const LiveMesh*,uint32_t,uintptr_t,uintptr_t,
 using ReadCoarse=bool(*)(const void*,uint64_t,LiveMesh*,void*);
 void *oldReader=nullptr,*oldDraw=nullptr,*oldCoarse=nullptr;
 volatile LONG posted=0,fitNotice=0;
-void modify(Buffer& file){
+void modify(const void* path,Buffer& file){
     if(!file.data || file.data==(uint8_t*)&file.capacity || file.size>file.capacity)return;
     Asset a{};
     Fit mount{};
-    if(!a.parse(file.data,file.size))return;
+    if(!a.parse(file.data,file.size,shelfEnabled || digger::markerReady))return;
+    if(digger::markerReady && path && a.find("house")>=0 &&
+       blade::stockPath(read<blade::Path>(uintptr_t(path)))){
+        Part child{};
+        if(excavator::mount(a,child)){
+            const auto& ring=excavator::ring;
+            size_t n=file.size+addedBytes(a,ring);
+            auto data=(uint8_t*)gameAlloc(n+1);
+            if(!data)return;
+            appendPanel(a,ring,child,data);data[n]=0;
+            auto before=file.data;
+            file.data=data;file.size=n;file.capacity=n;
+            gameFree(before);
+            if(!InterlockedExchange(&digger::mountLog,1))
+                ml->Log(MOD,"Stock excavator mesh fitted with Depth Perception.");
+            return;
+        }
+    }
+    if(shelfEnabled && a.find("d5_body")>=0){
+        Part child{};
+        if(!path || !blade::stockPath(read<blade::Path>(uintptr_t(path)))){
+            if(!InterlockedExchange(&excludedPath,1))ml->Log(MOD,"Skipped a D5 model outside the stock asset paths.");
+            return;
+        }
+        if(!blade::mount(a,child)){
+            if(a.find(blade::tag)<0 && !InterlockedExchange(&invalidRig,1))
+                ml->Log(MOD,"Skipped incomplete D5 rig. Frame %d, yaw %d, blade %d.",
+                        a.find("d5_frame"),a.find("d5_yaw"),a.find("d5_blade"));
+            return;
+        }
+        size_t n=file.size+addedBytes(a,shelf);
+        auto data=(uint8_t*)gameAlloc(n+1);
+        if(!data){ml->Log(MOD,"Could not allocate the stock dozer gauge mesh.");return;}
+        appendPanel(a,shelf,child,data);data[n]=0;
+        auto before=file.data;
+        file.data=data;file.size=n;file.capacity=n;
+        gameFree(before);
+        if(!InterlockedExchange(&fitted,1))
+            ml->Log(MOD,"Stock dozer shelf fitted. Body pivot %.3f %.3f %.3f m. Engine Load, Loaded Blade and Track Slip.",
+                double(child.pivot.x),double(child.pivot.y),double(child.pivot.z));
+        return;
+    }
+    if(a.h.version==1)return;
     if(!fit(a,mount)){
         if(a.find("cab_lever_lift")>=0 && !InterlockedExchange(&fitNotice,1))
             ml->Log(MOD,"No usable cab roof on this model. Left the original mesh intact.");
@@ -262,8 +401,8 @@ uintptr_t loadMesh(const void* path,Buffer* out){
     // Mod Loader forwards the full return register. The game tests AL.
     uintptr_t result=((ReadMesh)oldReader)(path,out);
     if((result&0xff) && out){
-        __try {modify(*out);}
-        __except(EXCEPTION_EXECUTE_HANDLER){ml->Log(MOD,"Unable to fit the overhead gauge to this model.");}
+        __try {modify(path,*out);}
+        __except(EXCEPTION_EXECUTE_HANDLER){ml->Log(MOD,"Unable to fit gauges to this model.");}
     }
     return result;
 }
@@ -274,7 +413,7 @@ uintptr_t loadMesh(const void* path,Buffer* out){
 bool loadCoarse(const void* file,uint64_t hash,LiveMesh* mesh,void* error){
     auto originalReader=(ReadCoarse)oldCoarse;
     unsigned start=0;
-    if(!mesh || !panelRange(*mesh,start))return originalReader(file,hash,mesh,error);
+    if(!mesh || (!panelRange(*mesh,start) && !blade::panel(*mesh,start) && !excavator::panel(*mesh,start)))return originalReader(file,hash,mesh,error);
     auto end=mesh->rangeEnd;
     bool ok=false;
     __try {
@@ -316,6 +455,7 @@ bool resolve(){
     discovery::Image im{};
     if(!im.init(ml->game,nt->OptionalHeader.SizeOfImage,game))return false;
     layout=discovery::discover(im,loaderOwnsReader);
+    if(layout.instruments && layout.playerMode)dozer=layout.dozer;
     if(layout.mallocIAT && layout.freeIAT){
         gameAlloc=read<controls::Alloc>(game+layout.mallocIAT);
         gameFree=read<controls::Free>(game+layout.freeIAT);
@@ -331,7 +471,7 @@ void start(){
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v2.3.7 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v2.6.5 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,
@@ -343,22 +483,51 @@ void start(){
         ml->Log(MOD,"Wheel loader layout unavailable. Gauges and bucket controls off.");
         return;
     }
+    // Limit the work per tick even when a very dense pile needs several ticks.
+    sliceBudget=freq.QuadPart*blade::sliceMicros/1000000;
+    bool subscribed=ml->Controlled && ml->Subscribe && ml->Subscribe(MOD,ML_TICK,(void*)tick);
+    auto& ex=layout.excavator;
+    digger::screenReady=ex.screen() &&
+        install(ex.source,ex.lookup,digger::identify,&digger::oldSource) &&
+        install(ex.text[0],ex.drawText,digger::text<0>,&digger::oldText[0]) &&
+        install(ex.text[1],ex.drawText,digger::text<1>,&digger::oldText[1]) &&
+        install(ex.text[2],ex.drawText,digger::text<2>,&digger::oldText[2]) &&
+        install(ex.text[3],ex.drawText,digger::text<3>,&digger::oldText[3]);
     // Hook the mesh reader last so that partial setup cannot append geometry
     // without a matching draw callback and distance-mesh reader.
     bool roof=layout.instruments && gameAlloc && gameFree && dial.build() &&
         install(layout.coarseCall,layout.readCoarse,loadCoarse,&oldCoarse) &&
-        install(layout.loaderDrawCall,layout.drawParts,drawLoader,&oldDraw) &&
-        install(layout.meshReadCall,layout.readFile,loadMesh,&oldReader);
+        install(layout.loaderDrawCall,layout.drawParts,drawLoader,&oldDraw);
+    shelfEnabled=roof && subscribed && dozer.table && sliceBudget>0 && blade::build(shelf) &&
+        install(dozer.call,dozer.draw,drawDozer,&oldDozer);
+    digger::markerReady=roof && subscribed && ml->KeyPressed && layout.playerMode && ex.marker() &&
+        install(ex.itemCall,ex.finishItem,digger::item,&digger::oldItem);
+    roof=roof && install(layout.meshReadCall,layout.readFile,loadMesh,&oldReader);
+    shelfEnabled=shelfEnabled && roof;
+    digger::markerReady=digger::markerReady && roof;
+    if(digger::markerReady)ml->Log(MOD,"Depth Perception ground ring and auto-hide ready. Cutting force=%d tool geometry=%d.",
+        ex.cutForce!=0,ex.toolSpec);
+    ml->Log(MOD,"Excavator attachment tips=%d held rock mass=%d.",ex.toolTips,ex.heldRocks);
+    if(digger::markerReady)ml->Log(MOD,"Depth Perception surface: %s.",
+        ex.grains?"terrain and local loose grains":"terrain only, grain index unavailable");
+    ml->Log(MOD,"Stock excavator screen %s. Depth Perception %s. Switch layout %s.",
+        digger::screenReady?"ready":"unavailable",digger::markerReady?"ready":"unavailable",
+        ex.switchRow?"verified":"unavailable");
+    ml->Log(MOD,"Stock dozer instruments %s. Up to %u grains per tick.",
+            shelfEnabled?"ready":"unavailable",blade::batch);
+    if(shelfEnabled)ml->Log(MOD,"Engine Load %s. Track Slip %s. Drive %u ms, blade %u ms.",
+        dozer.effort?"engine + drive effort":dozer.engine?"engine only":"unavailable",dozer.motion?"ready":"unavailable",blade::intervalMs,blade::loadIntervalMs);
     if(roof)ml->Log(MOD,"Cab hooks ready. Waiting for the wheel loader model.");
     else ml->Log(MOD,"Cab instruments unavailable. Leaving the original mesh intact.");
     if(roof && !layout.payloadKg)ml->Log(MOD,"Payload field unverified. Showing dashes.");
     bool ready=layout.autoLevel && ml->Session && ml->Simulator && ml->Controlled &&
-        ml->KeyPressed && ml->Subscribe && ml->Subscribe(MOD,ML_TICK,(void*)tick) &&
+        ml->KeyPressed && subscribed &&
         install(layout.hydraulicCall,layout.hydraulicUpdate,runHydraulics,&original);
     InterlockedExchange(&available,ready?1:0);
     if(!ready){
         ml->Log(MOD,"Auto Level and Angle Hold off. Hydraulics or local simulation checks unavailable.");
-        return;
+        // The excavator switch does not depend on wheel loader hydraulics.
+        if(!digger::markerReady || !ex.switchRow)return;
     }
     // Without a verified controls ABI, the normal loader shortcut still works.
     // Install the default parser before any callback that can add the new rows.
@@ -373,7 +542,7 @@ void start(){
     bool f1=(menu || context || init) && install(layout.f1Site,layout.f1Filter,includeF1Control,&oldF1Filter);
     if(!(menu || context || init))ml->Log(MOD,"Native controls unavailable. Using the mod shortcuts.");
     ml->Log(MOD,"Bucket Auto Level hooks: init=%d menu=%d context=%d input=%d F1=%d.",init,menu,context,poll,f1);
-    ml->Log(MOD,"Overhead mount %s. Auto Level and Angle Hold available, initially off.",roof?"ready":"unavailable");
+    if(ready)ml->Log(MOD,"Overhead mount %s. Auto Level and Angle Hold available, initially off.",roof?"ready":"unavailable");
 }
 }
 extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID){

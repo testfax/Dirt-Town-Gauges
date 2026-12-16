@@ -34,17 +34,20 @@ static_assert(sizeof(Pose)==0x60 && offsetof(Pose,position)==0x40);
 static_assert(sizeof(Item)==0x120 && offsetof(Item,range)==0x7a);
 static_assert(sizeof(LivePart)==0x50 && offsetof(LivePart,pivot)==0x30);
 static_assert(offsetof(LiveMesh,ranges)==0x18);
-inline bool panelRange(const LiveMesh& mesh,unsigned& start){
+template<size_t N> inline bool suffix(const LiveMesh& mesh,unsigned& start,const char (&name)[N],unsigned count){
     if(!mesh.parts || !mesh.ranges)return false;
     size_t np=(uintptr_t(mesh.partEnd)-uintptr_t(mesh.parts))/sizeof(LivePart);
     size_t nr=(uintptr_t(mesh.rangeEnd)-uintptr_t(mesh.ranges))/44;
-    if(!np || np>4096 || nr<Count || nr>65535)return false;
+    if(!np || np>4096 || nr<count || nr>65535)return false;
     const auto& part=mesh.parts[np-1];
-    if(part.len!=sizeof(podName)-1 || !part.name ||
-       memcmp(part.name,podName,sizeof(podName)-1)!=0)return false;
-    start=unsigned(nr)-Count;
+    if(part.len!=N-1 || !part.name ||
+       memcmp(part.name,name,N-1)!=0)return false;
+    start=unsigned(nr)-count;
     return read<unsigned>(uintptr_t(mesh.ranges)+44*start)==np-1 &&
            read<unsigned>(uintptr_t(mesh.ranges)+44*(nr-1))==np-1;
+}
+inline bool panelRange(const LiveMesh& mesh,unsigned& start){
+    return suffix(mesh,start,podName,Count);
 }
 inline void rotateIndicator(Pose& pose,float degrees){
     const Point tip=direction(indicated(degrees));

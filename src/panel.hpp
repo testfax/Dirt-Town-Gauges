@@ -177,21 +177,22 @@ struct Dial {
     }
     // A shallow, chamfered instrument housing. Its back intersects the
     // vertical stem above the dial. The front shares the dial's tilt.
-    void loadCase(){
+    void housing(float halfX,float halfY,float header){
         const auto steel=rgb(0x99aabc),iron=rgb(0x293748),black=rgb(0x09121b);
         Vec rim[8];
         for(int layer=0;layer<4;layer++){
-            const float w[]={64,68,68,64},h[]={23,27,27,23};
+            const float bevel=(layer==0 || layer==3)?4.f:0.f;
             const float depth[]={-.003f,.0014f,.052f,.056f};
             const Color colors[]={steel,rgb(0x506378),iron,black};
-            const float x=w[layer],y=h[layer],cut=layer==0||layer==3?5.f:7.f;
+            const float x=halfX-bevel,y=halfY-bevel,cut=bevel?5.f:7.f;
             Point points[]={{-x+cut,-y},{x-cut,-y},{x,-y+cut},{x,y-cut},
                             {x-cut,y},{-x+cut,y},{-x,y-cut},{-x,-y+cut}};
+            for(auto& q:points)if(q.y<0)q.y-=header;
             Vec edge[8];
             for(int i=0;i<8;i++)
                 edge[i]={-points[i].x*scale,-(loadY+points[i].y)*scale,depth[layer]};
             if(layer==0){
-                z=depth[0];box(-x,loadY-y,2*x,2*y,cut,iron);
+                z=depth[0];box(-x,loadY-y-header,2*x,2*y+header,cut,iron);
             }else{
                 for(int i=0;i<8;i++){
                     int j=(i+1)%8;
@@ -211,6 +212,10 @@ struct Dial {
             }
             for(int i=0;i<8;i++)rim[i]=edge[i];
         }
+    }
+    void loadCase(float header=0){
+        housing(68,27,header);
+        const auto steel=rgb(0x99aabc),iron=rgb(0x293748),black=rgb(0x09121b);
         z=-.0036f;box(-52,loadY-19.8f,104,39.6f,4,rgb(0x6a7f92));
         z=-.0042f;box(-50.4f,loadY-18.2f,100.8f,36.4f,3,black);
         for(int s=-1;s<=1;s+=2){
@@ -243,9 +248,14 @@ struct Dial {
             case '9':s="09 1A 4A 68 62 40 20 02 04 25 45 64";break;
             case 'B':s="00 40 61 64 45 05|45 66 69 4A 0A 00";break;
             case 'A':s="0A 03 30 63 6A|06 66";break;
+            case 'D':s="00 40 62 68 4A 0A 00";break;
+            case 'G':s="61 50 20 02 08 2A 5A 69 65 35";break;
             case 'H':s="00 0A|60 6A|05 65";break;
             case 'n':s="03 0A|05 23 43 65 6A";break;
             case 'g':s="65 43 23 05 07 29 49 67|63 6A 4C 1C 0B";break;
+            case 'k':s="00 0A|64 07|26 6A";break;
+            case 'b':s="00 0A|05 23 43 65 68 4A 2A 08";break;
+            case 'f':s="2A 22 40 60|05 55";break;
             case 'l':s="30 3A";break;
             case 'e':s="06 66 65 43 23 05 08 2A 4A 69";break;
             case 'o':s="23 43 65 68 4A 2A 08 05 23";break;

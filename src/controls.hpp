@@ -3,11 +3,17 @@
 
 namespace bucket::controls {
 // Native registration is enabled only on the validated registry and binding ABI.
-constexpr uint8_t loaderContext=3, loaderScope=6;
+constexpr uint8_t loaderContext=3, loaderScope=6, excavatorContext=5, excavatorScope=9;
 struct SwitchSpec {
     const char *id,*title,*hint,*key,*fallback;
     uint16_t scancode;
+    uint8_t context=loaderContext;
 };
+inline constexpr char depthId[]="excavator.depth_perception";
+inline constexpr SwitchSpec depthSpec{
+    depthId,"Depth Perception",
+    "Toggle the ground ring below the active attachment. It hides while digging and returns when lifted.",
+    "Left Alt + P","depth perception",19,excavatorContext};
 inline constexpr char levelId[]="loader.bucket_auto_level";
 inline constexpr char holdId[]="loader.bucket_angle_hold";
 inline constexpr SwitchSpec levelSpec{
@@ -35,7 +41,8 @@ struct Control {
 // format by registry index. Use the exact ID storage we registered, so
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
-    return (row.id==levelId || row.id==holdId) && row.scope==loaderScope &&
+    return (((row.id==levelId || row.id==holdId) && row.scope==loaderScope) ||
+            (row.id==depthId && row.scope==excavatorScope)) &&
            row.kind==0 && row.owner==-1;
 }
 struct Text {const char* str;size_t size;char local[16];};
@@ -80,7 +87,7 @@ struct Bindings {Vector<DeviceSet> current,defaults;Vector<Vector<uint8_t>> over
 static_assert(sizeof(DeviceSet)==0x120 && offsetof(Bindings,overrides)==0x30);
 
 // Match the initialized game sources exactly, including the empty slots.
-// SDL scancodes for K, L and left Alt are 14, 15 and 226.
+// SDL scancodes for K, L, P and left Alt are 14, 15, 19 and 226.
 inline DeviceSet factoryBinding(const SwitchSpec& spec=levelSpec){
     DeviceSet value{};
     for(auto &s:value.device){
@@ -113,6 +120,11 @@ struct Switch {
         if(!lift.id || !lock.id || !lock.section || strcmp(lift.id,"loader.lift") ||
            lift.scope!=loaderScope || strcmp(lock.id,"machines.implement_lock") ||
            lock.kind!=0 || strcmp(lock.section,"SWITCHES"))return -1;
+        auto& horn=rows.first[35];
+        const bool excavator=spec->context==excavatorContext;
+        if(excavator && (!horn.id || strcmp(horn.id,"excavator.horn") ||
+           horn.scope!=excavatorScope || horn.kind || !horn.section ||
+           strcmp(horn.section,"SWITCHES")))return -1;
         for(size_t i=104;i<n;i++){
             if(rows.first[i].id && !strcmp(rows.first[i].id,spec->id))
                 return defs.first[i]==&definition?int(i):-1;
@@ -137,8 +149,8 @@ struct Switch {
         // A custom button has kind 0. Leave the stock action/axis dispatch
         // flags clear. The mod reads only this row by index.
         Control row{};
-        row.id=spec->id;row.scope=lift.scope;row.title=spec->title;row.hint=spec->hint;
-        row.section=lock.section;row.owner=-1;
+        row.id=spec->id;row.scope=excavator?horn.scope:lift.scope;row.title=spec->title;row.hint=spec->hint;
+        row.section=excavator?horn.section:lock.section;row.owner=-1;
         if(loaded){
             DeviceSet binding=factoryBinding(*spec);
             auto* beforeActive=append(loaded->current,active,n,binding);
@@ -171,8 +183,8 @@ struct PollState {
     const void* input;
     uint32_t mask[17]{};
     bool prepared[3]{};
-    bool valid(unsigned index)const{
-        if(context!=loaderContext || !bindings || !input)return false;
+    bool valid(unsigned index,uint8_t required=loaderContext)const{
+        if(context!=required || !bindings || !input)return false;
         const auto& current=bindings->current;
         const auto n=(uintptr_t)current.end-(uintptr_t)current.first;
         return current.first && !(n%sizeof(DeviceSet)) && index<n/sizeof(DeviceSet) &&
@@ -194,8 +206,8 @@ struct PollState {
         }
         return ((Resolve)(game+layout.readSource))(&source,input,0,0,mask,0);
     }
-    bool held(int index){
-        if(index<104 || !valid(unsigned(index)))return false;
+    bool held(int index,uint8_t required=loaderContext){
+        if(index<104 || !valid(unsigned(index),required))return false;
         for(uint8_t device=0;device<3;device++){
             auto* s=slot(unsigned(index),device);
             if(s && (value(s->primary,device)>=.5f || value(s->alternate,device)>=.5f))return true;

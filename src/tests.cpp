@@ -1,7 +1,8 @@
 #include "controls.hpp"
 #include "checks.hpp"
 #include <stdlib.h>
-#include "display.hpp"
+#include "blade_tests.hpp"
+#include "excavator_tests.hpp"
 #include <vector>
 #include <assert.h>
 #include <stdio.h>
@@ -88,6 +89,17 @@ void testControls(){
             assert(hold.matches(key) && !sw.matches(key));
             Switch duplicateHold{&holdSpec};
             assert(duplicateHold.add(&registry,testAlloc,testRelease)==-1);
+            Switch depth{&depthSpec};
+            assert(depth.add(&registry,testAlloc,testRelease)==-1);
+            auto& horn=registry.rows.first[35];
+            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=excavatorScope;
+            int third=depth.add(&registry,testAlloc,testRelease);
+            assert(third==int(n+2) && depth.add(&registry,testAlloc,testRelease)==third);
+            auto& z=registry.rows.first[third];
+            assert(f1Row(z) && z.scope==9 && z.kind==0 && z.owner==-1);
+            assert(!strcmp(z.section,"SWITCHES") && !strcmp(z.title,"Depth Perception"));
+            assert(!strcmp(z.id,"excavator.depth_perception") && !strcmp(depth.key.str,"Left Alt + P"));
+            Control bad=z;bad.scope=loaderScope;assert(!f1Row(bad));
             assert(allocations==releases);
             free(registry.rows.first);free(registry.definitions.first);
         }
@@ -143,6 +155,18 @@ void testControls(){
             assert(hold.add(&reg,testAlloc,testRelease,&b)==105 && second.code==59);
             assert(b.defaults.first[105].device[0].primary.code==14);
             assert(sw.add(&reg,testAlloc,testRelease,&b)==104 && !b.current.first[104].device[0].primary.type);
+        }
+        if(failure==5){
+            auto& horn=reg.rows.first[35];
+            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=excavatorScope;
+            Switch depth{&depthSpec};
+            assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && check(b.overrides,107));
+            auto& slot=b.current.first[106].device[0].primary;
+            assert(slot.code==19 && slot.type==1 && slot.modifierCode==226);
+            slot.code=51;
+            assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && slot.code==51);
+            assert(b.defaults.first[106].device[0].primary.code==19);
+            assert(b.current.first[105].device[0].primary.code==59);
         }
         assert(b.current.first[37].device[0].primary.code==65);
         assert(b.defaults.first[37].device[0].primary.code==15);
@@ -250,7 +274,8 @@ void testHold(uintptr_t game,uintptr_t m,uintptr_t tool,uintptr_t ram){
 namespace {
 using namespace bucket::controls;
 const Slot* lookupTestSlot(const Bindings* b,int row,uint8_t d,uint16_t context){
-    assert(row==17 && d<3 && context==(0x100|loaderContext));
+    assert(d<3 && ((row==17 && context==(0x100|loaderContext)) ||
+        (row==106 && context==(0x100|excavatorContext))));
     return &b->current.first[row].device[d];
 }
 struct InputFrame {uintptr_t devices[8]{};float values[12]{};};
@@ -271,6 +296,25 @@ void testBucketBindings(){
     bindings.current={current,current+18,current+18};
     bindings.overrides={overrides,overrides+18,overrides+18};
     InputFrame frame{};
+    {
+        DeviceSet set[107]{};
+        Vector<uint8_t> overrideRows[107]{};
+        Bindings active{};
+        active.current={set,set+107,set+107};active.overrides={overrideRows,overrideRows+107,overrideRows+107};
+        for(int d=0;d<3;d++)for(bool alt:{false,true}){
+            auto& s=set[106].device[d];auto& key=alt?s.alternate:s.primary;
+            key.type=1;key.code=uint16_t(d+5);
+            PollState exc{base,&active,excavatorContext,&frame};
+            PollState other{base,&active,loaderContext,&frame};
+            assert(!exc.held(106,excavatorContext));
+            frame.values[key.code]=1;
+            assert(exc.held(106,excavatorContext) && !other.held(106,excavatorContext));
+            assert(!exc.held(106,loaderContext) && exc.bucketInput()==BucketInput::Unknown);
+            key.type=0;assert(!exc.held(106,excavatorContext));
+            frame.values[key.code]=0;
+        }
+        puts("PASS. Depth Perception in Excavator / Switches, keyboard, pad, joystick, alternate, unbound and Loader isolation.");
+    }
     auto sampleInput=[&](uint8_t context=loaderContext){
         PollState poll{base,&bindings,context,&frame};
         return poll.bucketInput();
@@ -541,6 +585,14 @@ int main(int argc,char** argv){
         fputs("The supplied image did not pass full compatibility checks.\n",stderr);
         return 1;
     }
+    excavator::test::panelTests();
+    excavator::test::ringTests();
+    excavator::test::pileTests();
+    excavator::test::projectionTests();
+    if(argc==1)excavator::test::benchmark();
+    blade::test::sampling();
+    blade::test::panels();
+    if(argc==1)blade::test::benchmark();
     testControls();
     testBucketBindings();
     testMount();

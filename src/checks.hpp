@@ -1,6 +1,7 @@
 #pragma once
 // Offline checks only. Nothing here is linked into DirtTownGauges.dll.
 #include "discovery.hpp"
+#include "dozer_probe.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <chrono>
@@ -61,11 +62,53 @@ inline bool probe(const char* path){
     auto t=std::chrono::steady_clock::now();
     if(!im.init(data.data(),data.size(),base))return false;
     Profile p=discover(im);
+    auto ex=p.excavator;
+    printf("Excavator. Table %x, tool %x, kg %x, text %x, measure %x, marker %x, ground %x, switch %d.\n",
+        ex.table,ex.tool,ex.kg,ex.drawText,ex.measure,ex.itemCall,ex.ground,ex.switchRow);
+    assert(ex.screen() && ex.marker() && ex.switchRow && ex.tool==0x1a20 && ex.kg==0x1200);
+    assert(ex.grains && ex.grains==p.dozer.grains);
+    assert(ex.cutForce==0x19c4 && ex.toolSpec);
+    printf("Excavator tips %d, caught rock mass %d.\n",ex.toolTips,ex.heldRocks);
+    assert(ex.toolTips && ex.heldRocks);
+    for(auto r:ex.text)assert(im.target(r)==ex.drawText);
+    auto dozer=p.dozer;
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
     printf("Discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.\n",
            ms,p.instruments,p.payloadKg!=0,p.toolInterface!=0,p.autoLevel,p.controls,p.f1Site!=0);
     if(!p.instruments || !p.payloadKg || !p.toolInterface || !p.autoLevel || !p.controls || !p.f1Site)
         return false;
+    if(dozer.table){
+        assert(dozer.call && im.target(dozer.call)==dozer.draw && dozer.call!=p.loaderDrawCall);
+        assert(dozer.grade && dozer.motion && dozer.engine && dozer.effort);
+        const auto driveStep=im.function(im.ptr(dozer.table+0x18));
+        const auto tracks=im.find(driveStep,"488b83|300f0000c5fa10404cc5fa5880c4000000");
+        assert(tracks);data[tracks]^=1;
+        auto noEffort=discover(im).dozer;
+        assert(noEffort.engine && !noEffort.effort && noEffort.motion && noEffort.grade);
+        data[tracks]^=1;
+        auto getter=im.ptr(dozer.table+0x2a8);
+        data[getter+12]^=1;
+        auto noEngine=discover(im).dozer;
+        assert(noEngine.table==dozer.table && !noEngine.engine && !noEngine.effort && noEngine.motion && noEngine.grade);
+        data[getter+12]^=1;
+        const auto step=im.function(im.ptr(dozer.table+32));
+        const auto velocity=im.find(step,"c5f858c1c5f858c3c5fa1183|ac060000");
+        assert(velocity);data[velocity]^=1;
+        const auto noSpeed=discover(im).dozer;
+        assert(noSpeed.table==dozer.table && noSpeed.grade && noSpeed.engine && !noSpeed.motion);
+        data[velocity]^=1;
+        // A change to the screen data must only disable alignment.
+        data[dozer.call+23]^=1;
+        auto fallback=discover(im).dozer;
+        assert(fallback.table==dozer.table && !fallback.grade);
+        data[dozer.call+23]^=1;
+        data[dozer.call]=0x90;
+        auto noDozer=discover(im);
+        assert(!noDozer.dozer.table && noDozer.excavator.grains==ex.grains);
+        data[dozer.call]=0xe8;
+        assert(discover(im).dozer.table==dozer.table);
+        printf("PASS. Dozer table %08x, call %08x, draw %08x. Grade frame, drive effort and engine verified. Changed call rejected.\n",dozer.table,dozer.call,dozer.draw);
+    }else puts("Stock dozer checks unavailable. Dozer disabled for this image.");
     assert(p.curlRow==17);
     puts("PASS. Verified native loader.curl axis for gamepad, joystick and keyboard release checks.");
     const uint32_t sites[]={p.coarseCall,p.loaderDrawCall,p.meshReadCall,p.hydraulicCall,
@@ -108,10 +151,35 @@ inline bool probe(const char* path){
         data[where]=saved;
         return r;
     };
+    auto force=im.find(im.text,"c5fa1035........c5ca5985|c4190000488b442478488d98b0e200004889d9");
+    auto write=im.find(im.text,"c4c17a1044243cc4c17a1185|c41900004d8bb5181a0000");
+    assert(force && write);
+    for(auto where:{force,write,force-7}){
+        auto missing=changed(where);
+        assert(!missing.excavator.cutForce && missing.excavator.marker() && missing.excavator.screen());
+    }
+    auto width=im.find(im.text,"c5fa109300130000|488d15........4889f1e8........c5fa109304130000c5fa118300130000");
+    assert(width);
+    auto noSpec=changed(width+3);
+    assert(!noSpec.excavator.toolSpec && noSpec.excavator.marker() && noSpec.excavator.screen());
+    assert(!noSpec.excavator.toolTips && !noSpec.excavator.heldRocks);
+    auto grip=im.find(im.text,"4883bef8130000000f84........4c8bbee80f0000488daf204a0000");
+    auto jaw=im.find(im.text,"c5fe7f8403e0120000c5fe6f4620c5fe7f840300130000c5fe6f4640c5fe7f840320130000488b83f8130000");
+    assert(grip && jaw);
+    auto noGrip=changed(grip).excavator,noTips=changed(jaw).excavator;
+    assert(!noGrip.heldRocks && noGrip.toolTips && noGrip.screen() && noGrip.marker());
+    assert(!noTips.toolTips && noTips.heldRocks && noTips.screen() && noTips.marker());
+    auto noDepth=changed(ex.text[0]+1);
+    assert(!noDepth.excavator.screen() && noDepth.excavator.marker() && noDepth.instruments);
+    auto noRing=changed(ex.itemCall);
+    assert(noRing.excavator.screen() && !noRing.excavator.marker() && noRing.instruments);
+    auto noTerrain=changed(ex.ground);
+    assert(noTerrain.excavator.screen() && !noTerrain.excavator.marker());
     auto noDraw=changed(p.loaderDrawCall+1);
     assert(!noDraw.instruments && noDraw.autoLevel);
     auto noLevel=changed(p.hydraulicCall);
     assert(!noLevel.autoLevel && noLevel.instruments);
+    assert(noLevel.controls && noLevel.excavator.marker() && noLevel.excavator.switchRow);
     auto noKeys=changed(p.inputSite);
     assert(!noKeys.controls && noKeys.autoLevel && noKeys.instruments);
     auto noPanel=changed(p.f1Site+1);
