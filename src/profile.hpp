@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include "dozer_probe.hpp"
+#include "excavator_probe.hpp"
 
 namespace bucket {
 // Function addresses, hook sites and tables are image-relative. Field offsets
@@ -18,6 +20,8 @@ struct Profile {
     uint32_t inputSite,collectInputs,f1Site,f1Filter,parseSource,getSlot,keyMask,padMask,readSource;
     uint32_t curlRow;
     bool instruments,autoLevel,controls,loaderReader;
+    blade::Profile dozer;
+    excavator::Profile excavator;
 };
 inline Profile layout{};
 }

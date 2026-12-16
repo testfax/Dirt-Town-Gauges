@@ -19,19 +19,22 @@ struct Asset {
     const uint32_t* indices;
     const uint8_t* tail;
     size_t tailSize,paintSize;
-    bool parse(const uint8_t* data,size_t bytes){
+    bool parse(const uint8_t* data,size_t bytes,bool allowLegacyDozer=false){
         if(!data || bytes<sizeof h || bytes>512u*1024*1024)return false;
         memcpy(&h,data,sizeof h);
-        if(h.magic!=0x4d474944 || h.version<2 || h.version>4 ||
+        if(h.magic!=0x4d474944 || h.version<(allowLegacyDozer?1u:2u) || h.version>4 ||
             h.parts<4 || h.parts>=4096 || !h.ranges || h.ranges>=65535-Count ||
             !h.vertices || h.vertices>16000000 || !h.indices || h.indices>64000000)return false;
+        // DIGM 1 omits the four color bytes on each vertex. Only the
+        // dozer mount, which never probes the original vertices, accepts it.
+        size_t stride=h.version==1 ? 24 : sizeof(Vertex);
         size_t used=sizeof h+h.parts*sizeof(Part)+h.ranges*sizeof(Range)+
-                    h.vertices*sizeof(Vertex)+h.indices*sizeof(uint32_t);
+                    h.vertices*stride+h.indices*sizeof(uint32_t);
         if(bytes<used)return false;
         parts=(const Part*)(data+sizeof h);
         ranges=(const Range*)(parts+h.parts);
         vertices=(const Vertex*)(ranges+h.ranges);
-        indices=(const uint32_t*)(vertices+h.vertices);
+        indices=(const uint32_t*)((const uint8_t*)vertices+h.vertices*stride);
         tail=data+used;tailSize=bytes-used;paintSize=0;
         if(h.version==4){
             if(tailSize<4)return false;
@@ -158,18 +161,43 @@ inline bool fit(const Asset& a,Fit& fit){
     fit={rear,{x,ceiling,s.z+reach*dir},dir,false};
     return true;
 }
-inline size_t addedBytes(const Asset& a,const Dial& d){
-    return sizeof(Part)+Count*sizeof(Range)+d.nv*sizeof(Vertex)+d.ni*4+
-           (a.h.version==4?Count*4:0);
+template<class Geometry> inline size_t addedBytes(const Asset& a,const Geometry& d){
+    return (a.h.version==1?size_t(a.h.vertices)*4:0)+sizeof(Part)+d.nr*sizeof(Range)+d.nv*sizeof(Vertex)+d.ni*4+
+           (a.h.version==4?d.nr*4:0);
 }
 inline void append(uint8_t*& cursor,const void* source,size_t bytes){
     if(bytes)memcpy(cursor,source,bytes);
     cursor+=bytes;
 }
-inline void assemble(const Asset& a,const Dial& d,const Fit& at,uint8_t* p){
-    Header h=a.h;h.parts++;h.ranges+=Count;h.vertices+=d.nv;h.indices+=d.ni;
+template<class Geometry> inline void appendPanel(const Asset& a,const Geometry& d,const Part& child,uint8_t* p){
+    Header h=a.h;h.parts++;h.ranges+=d.nr;h.vertices+=d.nv;h.indices+=d.ni;
+    if(h.version==1)h.version=2;
     append(p,&h,sizeof h);
     append(p,a.parts,a.h.parts*sizeof(Part));
+    append(p,&child,sizeof child);
+    append(p,a.ranges,a.h.ranges*sizeof(Range));
+    for(unsigned j=0;j<d.nr;j++){
+        Range r=d.ranges[j];
+        r.part=a.h.parts;r.first+=a.h.indices;r.base=a.h.vertices;
+        append(p,&r,sizeof r);
+    }
+    if(a.h.version==1){
+        // Expand legacy vertices exactly as the game does. V2 carries the
+        // white default plus the colored vertices for the LCD and housing.
+        auto in=(const uint8_t*)a.vertices;
+        constexpr uint32_t white=0xffffffff;
+        for(unsigned i=0;i<a.h.vertices;i++,in+=24){
+            append(p,in,24);append(p,&white,4);
+        }
+    }else append(p,a.vertices,a.h.vertices*sizeof(Vertex));
+    append(p,d.v,d.nv*sizeof(Vertex));
+    append(p,a.indices,a.h.indices*4);
+    append(p,d.idx,d.ni*4);
+    append(p,a.tail,a.paintSize);
+    if(a.h.version==4){memset(p,255,4*d.nr);p+=4*d.nr;}
+    append(p,a.tail+a.paintSize,a.tailSize-a.paintSize);
+}
+inline void assemble(const Asset& a,const Dial& d,const Fit& at,uint8_t* p){
     Part child={};
     memcpy(child.name,podName,sizeof podName);
     child.parent=at.rear;
@@ -180,18 +208,6 @@ inline void assemble(const Asset& a,const Dial& d,const Fit& at,uint8_t* p){
     constexpr float yawS=.190809f,yawC=.98162718f; // half of 22 degrees
     float sy=at.forward>0?-yawS:yawC,cy=at.forward>0?yawC:yawS;
     child.rotation={-cy*halfSin,sy*halfCos,sy*halfSin,cy*halfCos};
-    append(p,&child,sizeof child);
-    append(p,a.ranges,a.h.ranges*sizeof(Range));
-    for(Range r:d.ranges){
-        r.part=a.h.parts;r.first+=a.h.indices;r.base=a.h.vertices;
-        append(p,&r,sizeof r);
-    }
-    append(p,a.vertices,a.h.vertices*sizeof(Vertex));
-    append(p,d.v,d.nv*sizeof(Vertex));
-    append(p,a.indices,a.h.indices*4);
-    append(p,d.idx,d.ni*4);
-    append(p,a.tail,a.paintSize);
-    if(a.h.version==4){memset(p,255,4*Count);p+=4*Count;}
-    append(p,a.tail+a.paintSize,a.tailSize-a.paintSize);
+    appendPanel(a,d,child,p);
 }
 }

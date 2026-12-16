@@ -1,12 +1,78 @@
-# DirtTownGauges 2.3.7
+# DirtTownGauges 2.6.5
 
 The wheel loader’s overhead dial shows the tool angle. The upper display shows the payload in metric tonnes. Use Angle Hold to save a working angle or Bucket Auto Level to return to zero after a dump.
 
-**[Download for extraction into mods](downloads/DirtTownGauges-2.3.7-ExtractToMods.zip?raw=1)** · [Leave-zipped version](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.3.7)
+**[Extract into mods](downloads/DirtTownGauges-2.6.5-ExtractToMods.zip?raw=1)** · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.6.5)
 
-## What changed in 2.3.7
+## What changed in 2.6.5
 
-**BucketAngle is now DirtTownGauges.** The mod folder, DLL, ZIPs, loader settings and log messages use the new name. The gauge rendering, Bucket Auto Level, Angle Hold and in-game binding IDs are unchanged from 2.3.6.
+The excavator now shows the weight of rocks held in the claw and the payload reported by other attachments. Depth Perception places the ground ring between the moving jaws or beneath the breaker tip. The tonnage display works even when the ring is switched off.
+
+## Changing attachments
+
+Both gauges display the payload Dirt Town reports in kilograms, converted to metric tonnes. Changing capacity does not require calibration. The displays cover 0.00–99.99 t. Dashes mean the reading is unavailable or outside that range.
+
+- **Wheel loader** uses the loader’s current payload and tool orientation. Changing tools clears any pending return. If Angle Hold is on, it captures a fresh angle. A custom bucket’s zero depends on the orientation its author defined.
+- **Excavator** reads the current attachment’s payload, including tools with custom names. Changing tools clears the old ground samples.
+- **Rock claw** totals the masses of distinct rocks the game registers as held by this claw. The gauge rounds once after adding the masses. Rocks touching the jaws or held by another claw add nothing. A held rock takes priority over the tool’s reported load so the same rock is counted once. Releasing the last rock returns the gauge to the attachment’s own payload.
+- **Breaker** normally reads 0.00 t. The attachment’s weight and impact force are excluded. Tools with custom physics need to expose their payload through the game’s standard field.
+
+The tonnage reading works with Depth Perception on or off. The claw checks the game’s active grip records and looks up each held body directly. A stale or missing rock record gives dashes until the reading is available.
+
+## Stock excavator
+
+Open **Controls → Excavator → Switches → Depth Perception** to assign a keyboard, controller or joystick button. The default is **Left Alt + P**. Press once to show a small pale-yellow ring on the ground below the active attachment. Press again to hide it. It starts off and resets when you leave the excavator.
+
+![Offline preview of the cab readings, the pale-yellow ground ring and the Excavator switch](docs/Stock-Excavator.png)
+
+- **Depth** keeps the original signed reading on the left half of the top row. **Tonnage** on the right shows the carried payload in metric tonnes, rounded to 0.01 t. A payload of 1,216 kg displays as 1.22 t. An empty tool reads 0.00 t. A detached tool or unavailable measurement shows dashes.
+- **To Grade** and the digging diagram stay in place.
+- **Incline** replaces Reach. The line shows chassis tilt and the number gives the total inclination from upright. The row turns amber at 20° and red at 30°. The red Rollover alert clears below 28° and the amber Caution alert clears below 18°. The warning uses chassis tilt alone. It cannot predict a tip from load, boom position or momentum.
+
+The ring sits below the bucket teeth, the midpoint between the claw jaws or the breaker chisel. For the claw, the lower jaw determines clearance. Other attachments use the game’s own tip position. The mod also uses that position when the special tool geometry is unavailable.
+
+The ring lies flat on the ground. It appears oval from the cab and round when you look straight down at level ground. On solid terrain the ring follows a single plane based on the local grade. Over a deep pile it stays level at the estimated top of the loose material. A 2.5 cm offset helps keep the ring visible without flicker. The ring uses the Escape menu’s pale yellow (`#EFE0A6`). At full size it spans 32 cm. It shrinks near the surface to fit beneath the tool.
+
+**While digging**, the ring hides when the game reports bucket cutting force or the tool tips come within 6 cm of the estimated ground or loose pile. It returns after cutting stops and the tips clear the surface by more than 8 cm. The 2 cm difference helps prevent flicker. You can carry a full bucket and still see the ring. The switch stays on throughout the dig.
+
+The GPU draws a fixed mesh. The CPU updates its placement and orientation. With the switch off or during active cutting, the marker skips terrain and grain queries. Otherwise, terrain samples are cached until the tool enters another cell or 50 ms elapse. Moving the camera leaves the ring’s position and orientation in the world unchanged.
+
+The mod samples nine neighboring cells on the stock grid and reads at most 1,536 local grain records per update. Tagged cargo and loads separated from the pile by an air gap are excluded. The estimate refreshes after 2.5 cm of travel or 50 ms. Sharp edges, very dense piles, falling material and camera obstructions can affect visibility. If the grain index is unavailable the mod uses terrain height. If the cutting-force reading is unavailable the mod uses clearance alone.
+
+### Check the installation
+
+Open Controls and look in `mods/modloader.log` for `Registered Excavator / Switches / Depth Perception` and `Controls menu read Depth Perception`. Look for `Depth Perception surface: terrain and local loose grains` and `Depth Perception ground ring and auto-hide ready. Cutting force=1 tool geometry=1.` on startup. The line `Excavator attachment tips=1 held rock mass=1.` confirms both attachment layouts were recognized. Enter the stock excavator and check for `Excavator cab submitted`. With the attachment lifted clear of the dirt, turn the switch on and check for `Depth Perception submitted the pale-yellow ground ring`. The log confirms submission. Verify visibility and frame pacing in the running game.
+
+## Stock crawler dozer
+
+Only the stock dozer gets these three instruments. The D11 and other add-on machines are excluded.
+
+![Offline rendering of the stock dozer gauges under heavy load](docs/Stock-Dozer.png)
+
+- **Engine Load** on the left estimates demand while driving and pushing, from 0 to 100%.
+- **Loaded Blade** on the right estimates how many metric tonnes of loose material are against the blade.
+- **Track Slip** directly below Loaded Blade lights up from the bottom. Read the color of the highest lit bar.
+
+| Estimated slip | Highest light | What it means |
+| --- | --- | --- |
+| 0–14% | Green | Travel speed closely matches the tracks. |
+| 15–29% | Yellow | The tracks are starting to slip. |
+| 30–49% | Orange | Consider raising the blade slightly. |
+| 50–100% | Red | At least half of the track speed is being lost to slip. |
+
+The stock dozer can report zero engine load during powered travel. The meter takes the higher of the game’s engine-load signal and the drive effort on the harder-working track. Drive effort measures the share of available force applied in the commanded direction. The two signals can describe the same work, so the mod never adds them together. A small positive pull of at least 0.1% displays as at least 1%. When both signals are zero, the gauge reads zero even if the dozer is rolling. If the game’s drive data cannot be verified at startup the meter uses the original engine signal alone.
+
+The bar compares ground speed along the dozer’s forward axis with the average speed of both tracks. It works in forward and reverse. It stays dark when the tracks counter-rotate, average track speed is below 0.08 m/s or the game’s speed data is unavailable. This estimates slip for the whole machine. Tight turns and slopes can affect the reading.
+
+The mass estimate uses the blade pose, nearby connected bands of loose grains, their 0.00125 m³ volume and material bulk density. It excludes packed ground and tagged container material. A pile extending past the contact region can be underestimated. Detached loose material within that region may still contribute. Dashes indicate an unavailable reading.
+
+### Performance
+
+Only the stock dozer you control gets sampled. Engine Load and Track Slip update up to ten times per second. Loaded Blade updates up to five times per second. The mod checks the local 23 × 23 patch of the game's cell index with a hard limit of 2,048 grains per simulation tick. Large piles can take several ticks. The sampler checks a 50 µs time target between batches. A batch or a scheduling delay can exceed that target. If the index is unavailable and more than 2,048 grains exist, the meter shows dashes and retries on the next reading. Small sites can use a bounded direct count during startup.
+
+The mod prepares the digits and light colors only when a reading changes. The draw callback uses the cached display with 17 fixed draw slots and no per-frame allocations. The gauges leave the terrain and physics unchanged.
+
+In nine alternating offline tests of the 2.5.0 release with 3,840 nearby and 100,000 distant grains, the median CPU time spent sampling per simulated second fell from 488 µs in 2.4.3 to 233 µs in 2.5.0. The main saving comes from counting dirt half as often. Each test simulated 400 seconds at 60 ticks per second with the grain limit enabled and the timing cutoff disabled for comparison. The separate draw-list test measured 119 ns and 74 ns respectively per panel update. These tests cover the standalone C++ code on the build host. Game rendering costs and live frame rates require testing in Dirt Town.
 
 **Upgrading from 2.2.1** — Terrain and excavator physics now live in [Dirt Town Experimental Physics](https://github.com/testfax/dirttownexperimentalphysics). Install that mod separately if you want those features. The gauges work on their own.
 
@@ -14,7 +80,7 @@ The wheel loader’s overhead dial shows the tool angle. The upper display shows
 | --- | --- |
 | ![Yellow Angle Hold label during a manual dump to −55°](docs/Angle-Hold.png) | ![Green Angle Hold label as the bucket returns through −15° toward +20°](docs/Angle-Hold-Return.png) |
 
-## Controls
+## Loader controls
 
 Open **Controls → Loader → Switches** to assign keyboard, controller or joystick buttons. Press F1 in the loader to see the current bindings.
 
@@ -51,12 +117,18 @@ Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTown
 
 Choose one installation method for the `mods` folder beside `dirttown.exe`.
 
-- **Extract** [DirtTownGauges-2.3.7-ExtractToMods.zip](downloads/DirtTownGauges-2.3.7-ExtractToMods.zip?raw=1) into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
-- **Leave zipped** by placing [DirtTownGauges.zip](downloads/DirtTownGauges.zip?raw=1) directly in `mods`. An extracted folder takes priority over a ZIP.
+- **Extract** `DirtTownGauges-2.6.5-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Leave zipped** by placing `DirtTownGauges.zip` directly in `mods`. An extracted folder takes priority over a ZIP.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.3.7` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.6.5` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
-Offline tests covered 900 consecutive gauge updates and three Dirt Town builds, including 0.2.0 (`25c710534b58`). The effect on stutter still needs confirmation in live gameplay.
+For the stock dozer, look for `Stock dozer instruments ready` on startup, `Stock dozer shelf fitted` when its model loads and `Stock dozer gauges submitted` on the first successful draw. The last line identifies which mount was used. It confirms the draw request. In the cab, check that all three instruments sit clear of the grade screen.
+
+The stock dozer gauges use a separate mount from the loader. In the dozer mesh, X points forward, Y points left and Z points up. The two meters sit 248 mm to either side of the grade screen’s center, 55 mm higher and 45 mm closer to the driver. Both main displays sit 22 mm lower than in 2.5.0 for clearance under the shelf. The light bar is centered directly under Loaded Blade. The backup mount uses the same orientation. Only the stock `dozer` receives readings.
+
+With the grade screen mount, the log reports the center in model coordinates and the alignment of the faces. Values near 1 for `Facing seat` and `upright` indicate that the displays face the operator and stand upright. The offline tests check this alignment across 648 combinations of heading, slope and display tilt.
+
+The stock dozer checks passed offline on Dirt Town 0.2.0 builds `3c3449b46d64` and `25c710534b58`. An unrecognized dozer layout disables those displays independently. The offline suite includes 1,200 dozer and 900 loader draw updates. Check placement, readings and frame pacing in the game.
 
 ## Build
 
@@ -66,4 +138,11 @@ Use Python 3.9 or later, Zig 0.17.1 and the [Mod Loader 4.0.0 SDK](https://githu
 python build.py --sdk sdk
 python build.py --test
 python build.py --game path/to/dirttown.exe
+```
+
+The offline tests exercise switch registration, rebinding, the cab display and ring placement. The additional callback test simulates terrain, the game API, moving jaws, multiple held rocks, duplicate and stale grip records, release, the breaker and custom tools. Run it on a Linux host from the source root.
+
+```sh
+c++ -std=c++17 -O2 -Isrc tests/excavator_runtime.cpp -o /tmp/dtg-excavator-test
+/tmp/dtg-excavator-test
 ```
