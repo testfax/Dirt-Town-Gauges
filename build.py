@@ -1,4 +1,4 @@
-"""Build or test Dirt Town Gauges from a clean checkout."""
+"""Build or test DirtTownGauges from a clean checkout."""
 import argparse
 import hashlib
 import os
@@ -11,7 +11,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build"
-PREFIX = "mods/BucketAngle/"
+PREFIX = "mods/DirtTownGauges/"
 
 
 def map_game(path, output):
@@ -57,24 +57,24 @@ def build(zig, sdk):
     if not header.is_file():
         raise SystemExit(f"Set --sdk to the folder containing modloader.h. Missing {header}")
     OUTPUT.mkdir(exist_ok=True)
-    dll = OUTPUT / "BucketAngle.dll"
+    dll = OUTPUT / "DirtTownGauges.dll"
     resource = OUTPUT / "version.res"
     subprocess.run([zig, "rc", "--", str(SRC / "version.rc"), str(resource)], check=True)
     subprocess.run([zig, "cc", "-target", "x86_64-windows-gnu", "-std=c++17",
                     "-Wall", "-Wextra", "-Werror", "-shared", "-O2", "-s",
                     "-fms-extensions", "-fno-rtti", "-I", str(sdk),
-                    str(SRC / "BucketAngle.cpp"), str(resource), "-o", str(dll)], check=True)
-    files = {"BucketAngle.dll": dll.read_bytes()}
+                    str(SRC / "DirtTownGauges.cpp"), str(resource), "-o", str(dll)], check=True)
+    files = {"DirtTownGauges.dll": dll.read_bytes()}
     for file, target in [("mod.toml", "mod.toml"), ("docs/usage.txt", "README.txt")]:
         files[target] = (ROOT / file).read_text(encoding="utf-8").replace("\n", "\r\n").encode()
     for path in sorted(SRC.iterdir()):
         if path.suffix in {".hpp", ".cpp", ".rc"}:
             files["docs/source/" + path.name] = path.read_bytes()
-    archive = OUTPUT / "BucketAngle.zip"
+    archive = OUTPUT / "DirtTownGauges.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for name, data in sorted(files.items()):
             # Keep rebuilds of this release independent of the local clock.
-            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 15, 0, 0, 0))
+            info = zipfile.ZipInfo(PREFIX + name, (2026, 12, 16, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
@@ -84,16 +84,16 @@ def build(zig, sdk):
     # Also support updating an extracted folder, which wins over any ZIP.
     version = next(line.split('"')[1] for line in files["mod.toml"].decode().splitlines()
                    if line.startswith("version = "))
-    direct = OUTPUT / f"BucketAngle-{version}-ExtractToMods.zip"
+    direct = OUTPUT / f"DirtTownGauges-{version}-ExtractToMods.zip"
     with zipfile.ZipFile(direct, "w") as out:
-        for key in ("BucketAngle.dll", "mod.toml"):
-            info = zipfile.ZipInfo("BucketAngle/" + key, (2026, 12, 15, 0, 0, 0))
+        for key in ("DirtTownGauges.dll", "mod.toml"):
+            info = zipfile.ZipInfo("DirtTownGauges/" + key, (2026, 12, 16, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, files[key], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(direct) as check:
-        if check.testzip() or any(check.read("BucketAngle/" + key) != files[key]
-                                  for key in ("BucketAngle.dll", "mod.toml")):
+        if check.testzip() or any(check.read("DirtTownGauges/" + key) != files[key]
+                                  for key in ("DirtTownGauges.dll", "mod.toml")):
             raise SystemExit("ExtractToMods verification failed")
     print(direct)
     print("SHA-256", hashlib.sha256(direct.read_bytes()).hexdigest())

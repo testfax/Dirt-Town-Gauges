@@ -1,12 +1,12 @@
-# Dirt Town Gauges 2.3.6
+# DirtTownGauges 2.3.7
 
 The wheel loader’s overhead dial shows the tool angle. The upper display shows the payload in metric tonnes. Use Angle Hold to save a working angle or Bucket Auto Level to return to zero after a dump.
 
-**[Download for extraction into mods](downloads/BucketAngle-2.3.6-ExtractToMods.zip?raw=1)** · [Leave-zipped version](downloads/BucketAngle.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.3.6)
+**[Download for extraction into mods](downloads/DirtTownGauges-2.3.7-ExtractToMods.zip?raw=1)** · [Leave-zipped version](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.3.7)
 
-## What changed in 2.3.6
+## What changed in 2.3.7
 
-This update targets brief stutters while the bucket moves or empties. On Steam build 27366926, Dirt Town can skip interpolation when a group’s draw count changes. The gauge now uses the same 14 draw slots in the same order as the angle, payload, mode and attachment change. Unused slots stay hidden inside the housing. The hydraulic controller, tuning and bindings are unchanged from 2.3.5.
+**BucketAngle is now DirtTownGauges.** The mod folder, DLL, ZIPs, loader settings and log messages use the new name. The gauge rendering, Bucket Auto Level, Angle Hold and in-game binding IDs are unchanged from 2.3.6.
 
 **Upgrading from 2.2.1** — Terrain and excavator physics now live in [Dirt Town Experimental Physics](https://github.com/testfax/dirttownexperimentalphysics). Install that mod separately if you want those features. The gauges work on their own.
 
@@ -45,12 +45,16 @@ Only turning off Angle Hold or enabling Bucket Auto Level switches it off. Leavi
 
 ## Install
 
-Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that supports your game build. Close Dirt Town and move the old BucketAngle folder or ZIP out of the `mods` folder beside `dirttown.exe`. Choose one installation method.
+Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader/releases) 4.0.0 or a later version that supports your game build. Close Dirt Town before installing.
 
-- **Extract** [BucketAngle-2.3.6-ExtractToMods.zip](downloads/BucketAngle-2.3.6-ExtractToMods.zip?raw=1) into `mods`. Check that `mods/BucketAngle/` contains both `BucketAngle.dll` and `mod.toml`.
-- **Leave zipped** by placing [BucketAngle.zip](downloads/BucketAngle.zip?raw=1) directly in `mods`. An extracted folder takes priority over a ZIP.
+**Upgrading from BucketAngle** — Move the old `BucketAngle` folder and any BucketAngle ZIPs out of `mods`. The loader can load both names at once. If you customized the fallback shortcuts, rename `mod_configs/BucketAngle.ini` to `mod_configs/DirtTownGauges.ini` before starting the game. If the new file already exists, copy your preferred shortcut values into it. In-game assignments keep their existing IDs.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `BucketAngle: v2.3.6` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Choose one installation method for the `mods` folder beside `dirttown.exe`.
+
+- **Extract** [DirtTownGauges-2.3.7-ExtractToMods.zip](downloads/DirtTownGauges-2.3.7-ExtractToMods.zip?raw=1) into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Leave zipped** by placing [DirtTownGauges.zip](downloads/DirtTownGauges.zip?raw=1) directly in `mods`. An extracted folder takes priority over a ZIP.
+
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.3.7` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
 Offline tests covered 900 consecutive gauge updates and three Dirt Town builds, including 0.2.0 (`25c710534b58`). The effect on stutter still needs confirmation in live gameplay.
 
