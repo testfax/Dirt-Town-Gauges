@@ -1,93 +1,72 @@
-DIRT TOWN GAUGES 2.2.1  |  DIRT PHYSICS  |  BUCKET ANGLE
+DIRT TOWN GAUGES 2.3.6  |  BUCKET ANGLE
 
-PARKED WHEELS AND TRACKS
-Dirt Physics runs in single player and on the multiplayer host. After
-15 stationary ticks, each recognized tread has its own support strip
-between its end rollers. The gap between tracks, both ends and both
-outer sides stay open for new soil. Tires use ground contact samples.
+GAUGE RENDERING
+The instrument keeps 14 fixed draw slots across angle, payload, mode
+and attachment changes. This keeps the draw count stable during dumps.
+If upgrading from 2.2.1, install Dirt Town Experimental Physics
+separately to keep terrain and sleeping excavator changes.
 
-Dirt Town uses 25 cm terrain cells on the tested map. The mod adds no
-extra horizontal margin. It uses a 1 mm vertical allowance on the
-support surface. The cell grid limits how closely the edges can follow
-a track. Suspended rollers with known dimensions leave space below for
-new soil to settle up to the underside. Native tool clearances apply.
+LOADER SWITCHES
+Go to Controls > Loader > Switches. The two rows accept keyboard,
+gamepad or joystick bindings. Expand F1 to see the active device's
+assigned controls. Unbound actions have no shortcut on that device.
 
-PARKED EXCAVATOR
-Version 2.2.1 checks light, steady dirt pressure in the attached bucket
-of an unoccupied excavator. Once the game puts every linked body to
-sleep, the mod can skip a repeated small push from the grains. A driver
-returning, movement, an awake body or a substantial load change lets
-the normal reaction through. The mod never forces the machine to sleep.
+ANGLE HOLD     Left Alt + K
+Press once to hold the current angle relative to the horizon.
 
-Leave some dirt in the bucket, get out on the mound, and watch for 20
-seconds or longer. Re-enter and check digging and unloading. In the log,
-"Dirt Physics excavator rest ready" confirms installation. Look for
-"Dirt Physics steady excavator bucket load" and then
-"Dirt Physics skipped a sleeping excavator bucket push" to confirm the
-filter took effect. If the game layout changes and cannot be verified,
-the optional reaction check stays off.
+YELLOW means the saved angle is waiting. Manual curl or dump turns the
+label yellow. It stays yellow after a shallow release, even if you stop
+on the orange line. Moving the lift arm alone does not reset the color.
 
-SOIL PUSHED BY THE TRACKS
-Version 2.2.1 checks where wheels push soil near tracked vehicles.
-When one cell stands above most of its neighbors, new soil can go to a
-lower adjacent cell with clearance. Ground underneath the tread stays
-protected. This feature also works while driving. It leaves the game
-in charge of how much soil moves and how it settles.
+GREEN means the controller is returning the bucket to the orange line
+or holding that saved angle. If hydraulic power is unavailable, the
+label stays yellow until the controller can take over.
 
-Look for "Dirt Physics wheel spread ready" in mods/modloader.log.
-"Dirt Physics wheel spread active" confirms the geometry was checked.
-"Dirt Physics redirected wheel soil off a peak" confirms a diversion.
-Cut back an existing spike with the bucket or test on fresh ground.
+The orange line marks the saved angle. The light blue needle and digits
+show the current angle. The controller uses the real angle beyond the
+dial limits.
 
-SOLID DIRT AROUND TRACKS
-When a new deposit would make a steep step, Gauges checks nearby ground
-for a lower slope and offers the same soil to the game there. It never
-spawns extra grains, removes queued soil, or draws filler. Soil becomes
-load-bearing only when the game accepts the conversion. If the local
-ground has no room, the game processes the original request. Existing
-terrain and sleeping grains are left alone until the game moves them.
+To save a different angle, turn Angle Hold off, move the bucket and turn
+Angle Hold back on. Manual movement never moves the orange line.
+A shallow adjustment holds the new position temporarily. Exactly -50
+degrees still counts as a shallow adjustment.
 
-TESTING
-1. Look for "BucketAngle: v2.2.1" and "Dirt Physics four-sided ground
-   settlement ready" in mods/modloader.log on the host.
-2. Park on a flat patch. Wait one second. Dump beside a tread, in front,
-   behind and on the other side. Use fresh dirt or cut back an old face
-   with the bucket before testing. Let soil settle and try driving over it.
-3. "Dirt Physics tread-only protection ready" indicates a track fit.
-   "Dirt Physics offered" reports the first redirected deposits. It does
-   not confirm which requests the game accepted.
-4. If a ledge persists, take an F8 capture before driving and a second
-   one at the ledge. Save mods/modloader.log with the captures.
+Dump past -50 degrees and release all bucket controls. The hydraulics
+automatically curl the bucket back to the orange line, even while the
+arm is stationary. For example, if the line marks +20 degrees and you
+dump to -55, letting go returns the bucket to +20 with no extra keypress.
 
-SETTINGS
-All options default to on. Edit mod_configs/BucketAngle.ini and restart.
-dirt physics = off   Use stock soil and bucket reaction behavior.
-wheel spread = off   Disable only the wheel transfer change in 2.2.1.
-pile blend = off     Keep track support and leave settlement to the game.
-bank settling = off  Disable nearby placement while retaining support.
-pile damping = off   Increase the target rise from 55% to 70% of the run.
-loose dirt = off     Skip spreading incoming dirt from full tread cells.
-excavator rest = off Use normal sleeping bucket reactions.
+Release all curl and dump keys. Keep the gamepad or joystick bucket axis
+within 10 percent of center in either direction. Exactly 10 percent counts
+as centered. Pressing a key or moving the axis farther pauses the return.
+Release again to resume.
 
-BUCKET AUTO LEVEL
-Open Controls, choose Loader from the dropdown and scroll to Switches.
-Select Bucket Auto Level below Respawn to assign a key, gamepad or joystick
-button. The default is Left Alt + L.
+Press Angle Hold again or enable Bucket Auto Level to turn Hold off.
+Leaving the loader, losing control or removing the tool pauses assistance.
+When control resumes or the tool changes, Hold captures the current angle.
+The return needs hydraulic power. Neither switch displays a notification
+at the top of the screen.
 
-In the wheel loader, expand the shortcut panel with F1. Bucket Auto Level
-appears below Bucket with the binding for the active input device. Changing
-the binding in Controls updates the panel. An unbound device has no row.
+BUCKET AUTO LEVEL     Left Alt + L
+Press once with the engine running to return the attached tool to 0 degrees.
+AUTO lights up on the dial. You can curl or dump manually at any time.
+Release the bucket controls and the tool returns to 0 degrees again,
+even with the lift arm stopped. This works from either side of level
+and at any dump angle. Interrupt the return and release again to resume.
 
-Press once with the engine running to return the attached tool to 0 degrees,
-even with the arm stopped. AUTO lights up on the dial. The switch works
-with any attached tool. Once level, it corrects only while you raise or
-lower the arm. Press again to turn it off. Leaving the loader turns it off.
+Gamepad or joystick bucket input from -10 percent through +10 percent
+counts as centered. Beyond that range, or while any curl or dump key is
+held, you have manual control. Once level, Auto assists during lifts and
+lowers. Press again to turn it off. Leaving the loader turns it off.
 
-Manual curl or dump cancels the initial return immediately. Auto leveling
-can still assist the next lift or lower. The initial return stops if the
-attachment changes or goes four seconds without measurable progress.
+Changing the attachment cancels a pending return. A return stops after
+four seconds without measurable progress. Time spent holding a control
+does not count toward that limit.
 An empty coupler shows MOUNT and its angle. No correction is sent without
 an attachment.
+
+Selecting either mode switches the other off. Assign separate buttons.
+If both are pressed on the same tick, both modes turn off.
 
 OVERHEAD INSTRUMENTS
 Look up and right. The 110 mm angle dial and the smaller digital payload
@@ -118,7 +97,7 @@ https://github.com/veilednet/DirtTownModLoader/releases
 2. For the ExtractToMods ZIP, extract its BucketAngle folder into the
    mods folder beside dirttown.exe. Replace both BucketAngle.dll and
    mod.toml. Move any older BucketAngle ZIPs out of mods.
-   For the full BucketAngle.zip from build.py, place that ZIP intact in
+   For the full BucketAngle.zip, place that ZIP intact in
    mods instead and remove any extracted copy first. Extracted folders
    have priority.
 3. Start Dirt Town, enter the wheel loader and look up and right.
@@ -126,18 +105,24 @@ https://github.com/veilednet/DirtTownModLoader/releases
 The loader is separate. To uninstall, close the game and remove the
 BucketAngle folder or ZIP that you installed.
 
-CONTROLS
-The in-game binding replaces the previous INI shortcut. If you customized
-the shortcut in version 1.1, assign it in the Loader controls. Clearing the
-in-game binding disables that input. The INI setting is used only if the mod
-cannot register its switch. Open the Controls screen and check the entry
-"Controls menu read Bucket Auto Level" in mods\modloader.log if needed.
-The Bucket Auto Level hooks line shows F1=1 when the panel hook is active.
+BINDINGS AND TROUBLESHOOTING
+Your in-game assignments take priority. The loader reads "auto level"
+and "angle hold" in mod_configs/BucketAngle.ini only as fallback keys
+when the corresponding switch cannot register. If you clear a binding
+in the game, the INI shortcut stays inactive for that registered row.
+
+After opening Controls, look for "Controls menu read Angle Hold" and
+"Controls menu read Bucket Auto Level" in mods/modloader.log. F1=1 in
+the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.2.1 locates game functions and vehicle fields once at startup.
+Version 2.3.6 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
+
+Look for "Auto Level and Angle Hold input check" to confirm it reads both
+the loader.curl bindings and hydraulic input. If the binding layout cannot
+be verified, only the hydraulic input is available for the release check.
 
 Look for "BucketAngle" and "Startup discovery" in mods\modloader.log.
 The line shows the game ID, elapsed time in milliseconds and which
@@ -153,14 +138,11 @@ the instrument to the game for drawing.
 - If the loader skips the game build, check for a loader update.
 - If the payload field cannot be verified, the display shows dashes.
 - Unrecognized tools use the generic TOOL label.
-- If native controls are unavailable, use the loader shortcut (Alt+L
-  by default). A missing F1 entry alone does not disable the shortcut.
-- If the hydraulics check fails, auto level stays off. If the cab
-  check fails, the original mesh is left alone. The two features
-  can run separately when the shared vehicle layout is understood.
-- If the shared loader layout is ambiguous, the cab and auto level stay off.
-- Dirt Physics checks the pressure and deposit routines separately from
-  the loader layout. If either check fails, soil handling stays stock.
+- The INI fallback defaults are Alt+L for Auto Level and Alt+K for
+  Angle Hold. A missing F1 entry alone does not disable the shortcuts.
+- If hydraulics cannot be verified, both modes stay off. If the cab
+  check fails, the original mesh stays intact.
+- If the shared loader layout is ambiguous, the mod stays inactive.
 
 COMPATIBILITY
 The mod adds a rigid visual part to the rear cab's mesh in memory. It fits
@@ -171,15 +153,10 @@ the camera's line of sight. There is no separate HUD overlay.
 
 The controller uses the tool's forward axis. A custom attachment with an
 offset working edge can have a different physical zero. Hydraulic limits,
-contact and fast movement can prevent the attachment from reaching zero.
+contact and fast movement can prevent the tool from reaching the selected angle.
 The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
-Offline checks targeted Dirt Town 0.2.0 public build 27366926. Tests
-used recorded terrain samples and simulated height changes, travel,
-deposits, re-parking and loss of contact. Live gameplay, other soil mods
-and multiplayer still need in-game verification.
-
-SOURCE
-The matching 2.2.1 source archive includes the C++ sources, build.py
-and build instructions. The full ZIP also includes docs\source.
+This build contains the cab instruments, Angle Hold and Bucket Auto Level.
+Remove the previous BucketAngle folder or ZIP before installing this build.
+The separate source archive includes the C++ code under src.

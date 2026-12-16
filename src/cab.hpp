@@ -7,7 +7,7 @@ namespace bucket {
 struct Header { uint32_t magic,version,parts,ranges,vertices,indices; };
 struct Part { char name[32]; int32_t parent; Vec pivot; Quat rotation; };
 static_assert(sizeof(Header)==24 && sizeof(Part)==64);
-constexpr char podName[]="ba_roof_dial_v2";
+constexpr char podName[]="ba_roof_dial_v5";
 inline bool named(const Part& p,const char* s){
     return strncmp(p.name,s,sizeof(p.name))==0;
 }
@@ -87,6 +87,8 @@ struct Fit { int rear; Vec roof; float forward; bool metal; };
 inline bool fit(const Asset& a,Fit& fit){
     int rear=a.find("rear"),seat=a.find("cab_seat"),wheel=a.find("cab_wheel");
     if(rear<0 || seat<0 || wheel<0 || a.find("front")<0 || a.find(podName)>=0 ||
+       a.find("ba_roof_dial_v2")>=0 || a.find("ba_roof_dial_v3")>=0 ||
+       a.find("ba_roof_dial_v4")>=0 ||
        (a.find("cab_lever_lift")<0 && a.find("arm")<0 && a.find("coupler")<0))return false;
     Frame sf,wf;
     Vec s=relative(a,seat,rear,sf)?sf.t:a.parts[seat].pivot;

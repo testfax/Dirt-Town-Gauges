@@ -16,6 +16,7 @@ struct Profile {
     uint32_t hydraulicCall,hydraulicUpdate;
     uint32_t initSite,getRegistry,menuSite,contextSite,getBindings,defaultSite,parseSlot;
     uint32_t inputSite,collectInputs,f1Site,f1Filter,parseSource,getSlot,keyMask,padMask,readSource;
+    uint32_t curlRow;
     bool instruments,autoLevel,controls,loaderReader;
 };
 inline Profile layout{};

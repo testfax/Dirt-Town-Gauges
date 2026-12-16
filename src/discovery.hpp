@@ -201,7 +201,7 @@ inline bool hydraulics(const Image& im,Span step,Span motion,Profile& p){
            p.highLimit==p.lowLimit+4 && field(p.tiltRate,p.highLimit+4,p.highLimit+128) &&
            actuators(im,f,p);
 }
-inline bool stockRows(const Image& im){
+inline bool stockRows(const Image& im,Profile& p){
     // The custom action is appended to vectors with the current ABI. Require
     // matching stock IDs, stride, scope and switches section before registering.
     Unique rows;
@@ -212,7 +212,14 @@ inline bool stockRows(const Image& im){
            im.stringAt(im.rodata,im.ptr(b),"machines.implement_lock") &&
            im.stringAt(im.rodata,im.ptr(b+32),"SWITCHES"))rows.add(a);
     }
-    return rows.get()!=0;
+    auto lift=rows.get();
+    if(!lift)return false;
+    // The validated loader.lift row is 16. Read the adjacent axis only
+    // when its ID, control type, scope and axis all match loader.curl.
+    const auto curl=lift+104;
+    if(im.stringAt(im.rodata,im.ptr(curl),"loader.curl") && im.u8(curl+8)==2 &&
+       im.u8(curl+9)==6 && im.u8(curl+42)==5)p.curlRow=17;
+    return true;
 }
 inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     Profile p{};
@@ -264,7 +271,7 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     }
     if(im.u32(hit(Mode))==im.u32(hit(ModeAgain)))p.playerMode=im.u32(hit(Mode));
     p.autoLevel=hydraulics(im,step,im.function(hit(Pose)),p);
-    if(!p.autoLevel || !p.mallocIAT || !p.freeIAT || !stockRows(im))return p;
+    if(!p.autoLevel || !p.mallocIAT || !p.freeIAT || !stockRows(im,p))return p;
 
     uint32_t menuTarget=0;
     hook(im,hit(Init),p.initSite,p.getRegistry,"41565756534883ec380fb605........84c074..488d05");

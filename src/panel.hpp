@@ -5,6 +5,7 @@
 
 namespace bucket {
 constexpr float rad = 0.017453292519943295f;
+enum class Mode { Off, AutoLevel, AngleHold };
 enum class Tool { Bucket, Forks, Plow, Jib, Other, Mount };
 inline const char* legend(Tool t){
     switch(t){
@@ -60,7 +61,7 @@ struct Vec {
 struct Vertex { Vec pos,normal; Color color; };
 struct Range { uint32_t part,material,first,count,base; };
 static_assert(sizeof(Vertex)==28 && sizeof(Range)==20);
-enum Pieces { Case, Pointer, Auto, Label, Minus=Label+6, Plus, Amber, Mint=Amber+10, Load=Mint+6, LoadDot=Load+10, LoadMissing, Count };
+enum Pieces { Case, Pointer, Auto, HoldLabel, HoldManualLabel, HoldLine, HoldPointer, Label, Minus=Label+6, Plus, Amber, Mint=Amber+10, Load=Mint+6, LoadDot=Load+10, LoadMissing, Blank, Count };
 // Keep the machined case, bracket, lettering and the three live digit
 // offsets on a common scale. The finished dial is 110 mm across.
 constexpr float reduction=.5f;
@@ -242,6 +243,13 @@ struct Dial {
             case '9':s="09 1A 4A 68 62 40 20 02 04 25 45 64";break;
             case 'B':s="00 40 61 64 45 05|45 66 69 4A 0A 00";break;
             case 'A':s="0A 03 30 63 6A|06 66";break;
+            case 'H':s="00 0A|60 6A|05 65";break;
+            case 'n':s="03 0A|05 23 43 65 6A";break;
+            case 'g':s="65 43 23 05 07 29 49 67|63 6A 4C 1C 0B";break;
+            case 'l':s="30 3A";break;
+            case 'e':s="06 66 65 43 23 05 08 2A 4A 69";break;
+            case 'o':s="23 43 65 68 4A 2A 08 05 23";break;
+            case 'd':s="60 6A|65 43 23 05 08 2A 4A 68";break;
             case 'F':s="60 00 0A|05 55";break;
             case 'I':s="00 60|30 3A|0A 6A";break;
             case 'J':s="10 60 68 4A 2A 08";break;
@@ -263,7 +271,7 @@ struct Dial {
         while(*s){
             if(*s=='|'){have=false;++s;continue;}
             if(*s==' '){++s;continue;}
-            Point q={x+(s[0]-'0'-3)*h*.1f,y+((s[1]=='A'?10:s[1]-'0')-5)*h*.1f};
+            Point q={x+(s[0]-'0'-3)*h*.1f,y+((s[1]>='A'?10+s[1]-'A':s[1]-'0')-5)*h*.1f};
             if(have){
                 Point pad=unit(q-prev)*(weight*.27f);
                 line(prev-pad,q+pad,weight,color);
@@ -335,6 +343,7 @@ struct Dial {
         Point lower=direction(downLimit),upper=direction(upLimit);
         line(lower*65,lower*83,3.25f,rgb(0xf2f7f9));
         line(upper*65,upper*83,3.25f,rgb(0xf2f7f9));
+        z=-.0043f;  // Scale numerals stay legible over the orange target.
         label("0",{-56,-9},10.3f,9.5f,1.85f,rgb(0x92ffcc));
         for(int side=-1;side<=1;side+=2)
             label("30",direction(side*30.f)*55.7f,10.9f,9.5f,1.85f,rgb(0xdce4ea));
@@ -358,9 +367,33 @@ struct Dial {
         poly(ridge,4,rgb(0xffb235));
         start(Auto);z=-.001f;box(20.5f,23,47,14,2.5f,rgb(0x69ecc2));
         z=-.0019f;label("AUTO",{44,30},8.1f,9.5f,1.65f,rgb(0x071620));
+        // Prebuild both colors with the same lettering and position.
+        // The draw callback selects just one range for the active state.
+        constexpr char status[]="Angle Hold";
+        constexpr float centers[]={4.3f,12.8f,21.1f,26.6f,32.1f,37.6f,43.1f,51.4f,56.9f,62.4f};
+        static_assert(sizeof(status)-1==sizeof(centers)/sizeof(*centers));
+        auto holdLabel=[&](Pieces piece,Color color){
+            start(piece);
+            z=-.0015f;
+            for(unsigned i=0;i<sizeof(status)-1;i++)
+                letter(status[i],centers[i],-45.5f,9.5f,1.72f,color);
+        };
+        holdLabel(HoldLabel,rgb(0x52ff82));
+        holdLabel(HoldManualLabel,rgb(0xffed32));
+        // The saved pitch has its own radial line. The outer end extends
+        // past the live needle, so the setpoint stays visible at alignment.
+        start(HoldLine);
+        constexpr Color orange=rgb(0xff8216);
+        z=-.00315f;line({0,-11.6f},{0,-68},2.15f,orange);
+        z=-.00345f;line({0,-66},{0,-85},5.3f,dark);
+        z=-.0038f;line({0,-64},{0,-84.6f},3.65f,orange);
+        // Contrast the live reading with the orange setpoint only in Hold.
+        start(HoldPointer);
+        z=-.00215f;poly(needle,4,rgb(0x7fc9e5));
+        z=-.00265f;poly(ridge,4,rgb(0xf2fcff));
         z=-.0015f;
         for(int t=0;t<6;t++){
-            start(Label+t);label(legend(Tool(t)),{44,-29.5f},9.55f,9.95f,1.9f,rgb(0xe2edf2));
+            start(Label+t);label(legend(Tool(t)),{39.f,-29.5f},9.55f,9.95f,1.9f,rgb(0xe2edf2));
         }
         z=-.0022f;
         for(unsigned j=Minus;j<=Plus;j++){
@@ -380,6 +413,13 @@ struct Dial {
         start(LoadMissing);tonneUnit();
         line({-24,loadY},{-10,loadY},3.4f,steel);
         line({-3,loadY},{11,loadY},3.4f,steel);
+        // A small, valid triangle inside the opaque case. Even the largest
+        // digit offset stays inside the 47 mm inner wall. A real range lets
+        // the engine keep a pose for a slot with no visible glyph.
+        start(Blank);
+        z=.010f;
+        const Point hidden[]={{-.5f,-.5f},{.5f,-.5f},{0.f,.5f}};
+        poly(hidden,3,dark);
         return !failed && nr==Count;
     }
 };

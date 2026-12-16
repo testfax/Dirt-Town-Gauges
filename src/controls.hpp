@@ -4,10 +4,20 @@
 namespace bucket::controls {
 // Native registration is enabled only on the validated registry and binding ABI.
 constexpr uint8_t loaderContext=3, loaderScope=6;
-constexpr char name[]="loader.bucket_auto_level";
-constexpr char label[]="Bucket Auto Level";
-constexpr char help[]="Return to 0 degrees and stay level while lifting or lowering. Press again to turn off.";
-constexpr char defaultKey[]="Left Alt + L";
+struct SwitchSpec {
+    const char *id,*title,*hint,*key,*fallback;
+    uint16_t scancode;
+};
+inline constexpr char levelId[]="loader.bucket_auto_level";
+inline constexpr char holdId[]="loader.bucket_angle_hold";
+inline constexpr SwitchSpec levelSpec{
+    levelId,"Bucket Auto Level",
+    "Return to 0 degrees when you release curl or dump. Up to 10% stick input counts as centered. Turns off Angle Hold.",
+    "Left Alt + L","auto level",15};
+inline constexpr SwitchSpec holdSpec{
+    holdId,"Angle Hold",
+    "Save the orange line. Dump past -50 degrees and release to return automatically. Press again to turn off.",
+    "Left Alt + K","angle hold",14};
 
 template<typename T> struct Vector { T* first; T* end; T* cap; };
 struct Control {
@@ -25,7 +35,8 @@ struct Control {
 // format by registry index. Use the exact ID storage we registered, so
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
-    return row.id==name && row.scope==loaderScope && row.kind==0 && row.owner==-1;
+    return (row.id==levelId || row.id==holdId) && row.scope==loaderScope &&
+           row.kind==0 && row.owner==-1;
 }
 struct Text {const char* str;size_t size;char local[16];};
 // Default-key strings are read by the game after its 104 built-in rows.
@@ -69,8 +80,8 @@ struct Bindings {Vector<DeviceSet> current,defaults;Vector<Vector<uint8_t>> over
 static_assert(sizeof(DeviceSet)==0x120 && offsetof(Bindings,overrides)==0x30);
 
 // Match the initialized game sources exactly, including the empty slots.
-// SDL scancodes for L and left Alt on this build are 15 and 226.
-inline DeviceSet factoryBinding(){
+// SDL scancodes for K, L and left Alt are 14, 15 and 226.
+inline DeviceSet factoryBinding(const SwitchSpec& spec=levelSpec){
     DeviceSet value{};
     for(auto &s:value.device){
         Source empty{};
@@ -78,11 +89,15 @@ inline DeviceSet factoryBinding(){
         s={empty,empty,empty,empty};
     }
     auto& primary=value.device[0].primary;
-    primary.type=1;primary.code=15;primary.modifier=1;primary.modifierCode=226;
+    primary.type=1;primary.code=spec.scancode;primary.modifier=1;primary.modifierCode=226;
     return value;
 }
 struct Switch {
+    const SwitchSpec* spec=&levelSpec;
     Text key{};
+    bool matches(const View& value) const {
+        return value.size && value.str==key.str && value.size==key.size;
+    }
     Definition definition{};
     // A late load can encounter a complete stock binding table. Grow all
     // three parallel arrays before publishing the row. Reserve everything
@@ -99,7 +114,7 @@ struct Switch {
            lift.scope!=loaderScope || strcmp(lock.id,"machines.implement_lock") ||
            lock.kind!=0 || strcmp(lock.section,"SWITCHES"))return -1;
         for(size_t i=104;i<n;i++){
-            if(rows.first[i].id && !strcmp(rows.first[i].id,name))
+            if(rows.first[i].id && !strcmp(rows.first[i].id,spec->id))
                 return defs.first[i]==&definition?int(i):-1;
         }
         if(loaded && (!check(loaded->current,n) || !check(loaded->defaults,n) ||
@@ -117,15 +132,15 @@ struct Switch {
             if(overrides && overrides!=loaded->overrides.first)release(overrides);
             return -1;
         }
-        key.str=defaultKey;key.size=sizeof(defaultKey)-1;
+        key.str=spec->key;key.size=strlen(key.str);
         definition.keys={&key,&key+1,&key+1};
         // A custom button has kind 0. Leave the stock action/axis dispatch
         // flags clear. The mod reads only this row by index.
         Control row{};
-        row.id=name;row.scope=lift.scope;row.title=label;row.hint=help;
+        row.id=spec->id;row.scope=lift.scope;row.title=spec->title;row.hint=spec->hint;
         row.section=lock.section;row.owner=-1;
         if(loaded){
-            DeviceSet binding=factoryBinding();
+            DeviceSet binding=factoryBinding(*spec);
             auto* beforeActive=append(loaded->current,active,n,binding);
             auto* beforeDefaults=append(loaded->defaults,defaults,n,binding);
             // This moves only the vector headers. Device overrides remain owned
@@ -147,25 +162,61 @@ using Lookup=const Slot*(*)(const Bindings*,int,uint8_t,uint16_t);
 using Keys=void(*)(uint32_t*,const Bindings*,uint8_t,const void*);
 using Pad=uint32_t(*)(const Bindings*,uint8_t,const void*);
 using Resolve=float(*)(const Source*,const void*,int,int,const uint32_t*,int);
-inline bool held(uintptr_t game,const Bindings* b,int index,uint8_t context,const void* input){
-    if(context!=loaderContext || index<104 || !b || !input)return false;
-    const auto n=(uintptr_t)b->current.end-(uintptr_t)b->current.first;
-    if(!b->current.first || n%sizeof(DeviceSet) || n/sizeof(DeviceSet)<=unsigned(index) ||
-       !check(b->overrides,n/sizeof(DeviceSet)))return false;
-    // Ask the same game functions as the stock switches for device overrides,
-    // modifier priority and button state. No SDL or Windows polling.
-    for(uint8_t device=0;device<3;device++){
-        auto* slot=((Lookup)(game+layout.getSlot))(b,index,device,uint16_t(0x100|context));
-        if(!slot || (!slot->primary.type && !slot->alternate.type))continue;
-        uint32_t mask[17]={};
-        if(device==0 && read<uintptr_t>((uintptr_t)input))
-            ((Keys)(game+layout.keyMask))(mask+1,b,context,input);
-        if(device==1 && read<uintptr_t>((uintptr_t)input+0x18))
-            mask[0]=((Pad)(game+layout.padMask))(b,context,(const void*)read<uintptr_t>((uintptr_t)input+0x18));
-        auto sample=(Resolve)(game+layout.readSource);
-        if((slot->primary.type && sample(&slot->primary,input,0,0,mask,0)>=.5f) ||
-           (slot->alternate.type && sample(&slot->alternate,input,0,0,mask,0)>=.5f))return true;
+// Share the modifier masks between both switches and the bucket axis.
+// No extra keyboard, controller or joystick polling outside the game.
+struct PollState {
+    uintptr_t game;
+    const Bindings* bindings;
+    uint8_t context;
+    const void* input;
+    uint32_t mask[17]{};
+    bool prepared[3]{};
+    bool valid(unsigned index)const{
+        if(context!=loaderContext || !bindings || !input)return false;
+        const auto& current=bindings->current;
+        const auto n=(uintptr_t)current.end-(uintptr_t)current.first;
+        return current.first && !(n%sizeof(DeviceSet)) && index<n/sizeof(DeviceSet) &&
+               check(bindings->overrides,n/sizeof(DeviceSet));
     }
-    return false;
-}
+    const Slot* slot(unsigned index,uint8_t device)const{
+        return ((Lookup)(game+layout.getSlot))(bindings,int(index),device,uint16_t(0x100|context));
+    }
+    float value(const Source& source,uint8_t device){
+        if(!source.type)return 0.f;
+        if(!prepared[device]){
+            if(device==0 && read<uintptr_t>(uintptr_t(input)))
+                ((Keys)(game+layout.keyMask))(mask+1,bindings,context,input);
+            if(device==1){
+                auto pad=read<uintptr_t>(uintptr_t(input)+0x18);
+                if(pad)mask[0]=((Pad)(game+layout.padMask))(bindings,context,(const void*)pad);
+            }
+            prepared[device]=true;
+        }
+        return ((Resolve)(game+layout.readSource))(&source,input,0,0,mask,0);
+    }
+    bool held(int index){
+        if(index<104 || !valid(unsigned(index)))return false;
+        for(uint8_t device=0;device<3;device++){
+            auto* s=slot(unsigned(index),device);
+            if(s && (value(s->primary,device)>=.5f || value(s->alternate,device)>=.5f))return true;
+        }
+        return false;
+    }
+    BucketInput bucketInput(){
+        if(!layout.curlRow || !valid(layout.curlRow))return BucketInput::Unknown;
+        for(uint8_t device=0;device<3;device++){
+            auto* s=slot(layout.curlRow,device);
+            if(!s)continue;
+            // Test directions separately. Opposing inputs can sum to zero
+            // without the player having let go of either control.
+            const Source* sources[]={&s->primary,&s->alternate,&s->negative,&s->negativeAlt};
+            for(auto* source:sources){
+                float v=value(*source,device);
+                if(!isfinite(v))return BucketInput::Unknown;
+                if(fabsf(v)>(device==0?0.f:neutralLimit))return BucketInput::Moving;
+            }
+        }
+        return BucketInput::Neutral;
+    }
+};
 }
