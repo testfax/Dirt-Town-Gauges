@@ -1,6 +1,112 @@
-DirtTownGauges 2.3.7
+DirtTownGauges 2.6.5
 
-GAUGE RENDERING
+STOCK EXCAVATOR
+Go to Controls > Excavator > Switches > Depth Perception.
+The default is Left Alt + P. Assign a keyboard, controller or joystick
+button here. Press once to show the pale-yellow ground ring below the
+active tool. Press again to disable it. Leaving the seat turns it off.
+
+The ring sits below the bucket teeth, between the rock claw jaws or
+under the breaker chisel. Other tools use the game’s tip position.
+The lower jaw determines claw clearance. The ring lies on a flat plane.
+From the cab it appears oval. On solid terrain it follows the local grade.
+On a deep pile it sits level just above the loose grains. It uses the
+Escape menu background color (#EFE0A6). Its full diameter is 32 cm
+and it shrinks as the tool approaches the surface.
+The circle hides when the bucket cuts into dirt or the tips come
+within 6 cm of the terrain or loose pile. It returns automatically
+when cutting stops and there is more than 8 cm of clearance. The
+switch stays enabled throughout. A raised, loaded bucket works too.
+
+The GPU draws a fixed mesh. The CPU positions it using cached terrain
+heights and nearby grains. The marker skips terrain
+and grain queries while disabled or when the game reports cutting force.
+If the cutting-force reading is unavailable, height checks still work.
+
+CHANGING ATTACHMENTS
+Both machines show the game's live payload up to 99.99 t. The loader
+uses the attached tool's angle. Changing tools clears a pending return.
+A custom bucket's level position depends on the tool's axis.
+Changing excavator attachments clears previous ground samples. When
+tool geometry is unavailable the game supplies the tip position.
+
+EXCAVATOR CAB DISPLAY
+Depth and Tonnage each use half of the top row. Tonnage works even with
+Depth Perception off. The gauge displays the current attachment's load
+in metric tonnes to two decimal places. For example, 1,216 kg shows as
+1.22 t. The rock claw totals distinct rocks registered as held in its
+jaws. This total takes priority over the tool's own payload. Releasing
+the last rock restores the tool's regular load reading. The breaker
+normally shows 0.00 t. Tool weight and impact force add nothing.
+A missing tool or unavailable reading shows dashes. Custom tools need
+to report payload to the game. To Grade and the diagram are unchanged.
+
+Incline replaces Reach. It shows the tilt of the chassis from upright.
+Amber Caution starts at 20 degrees. Red Rollover starts at 30 degrees.
+The warnings clear below 18 and 28 degrees respectively. This is a
+tilt indicator only. A heavy load or sudden motion can tip the machine
+without crossing either threshold.
+
+The startup log should say "Depth Perception surface: terrain and local
+loose grains". Without a compatible grain index the ring follows terrain
+only. A sharp pile edge or an object in front of the ring can obscure it.
+Open Controls and check mods/modloader.log for
+"Registered Excavator / Switches / Depth Perception" and
+"Controls menu read Depth Perception". Enter the stock excavator and
+look for "Excavator cab submitted". With a raised tool and the
+switch on, look for "Depth Perception submitted the pale-yellow ground ring".
+
+Check for "Excavator attachment tips=1 held rock mass=1." on startup.
+
+STOCK CRAWLER DOZER
+The left display estimates Engine Load from 0 to 100%. The right display
+shows Loaded Blade in metric tonnes. It estimates loose material against
+the blade. A dash means the corresponding reading is unavailable.
+Only the original dozer has this panel. Add-on dozers are excluded.
+
+Engine Load uses the higher of native engine load and forward or
+reverse drive effort. A light pull can register even when the game
+reports zero engine load. When neither signal shows demand, the
+display reads zero. Speed and RPM alone do not create a reading.
+The log says "engine + drive effort" when both readings are available
+and "engine only" if only the original engine reading is verified.
+
+The vertical Track Slip light bar sits below Loaded Blade. Read the
+highest illuminated segment. The lights fill from the bottom up.
+
+    Green      0-14%
+    Yellow    15-29%
+    Orange    30-49%
+    Red       50-100%
+
+Track Slip compares travel speed with the average of the two track
+speeds. The estimate works in forward and reverse. The bar goes dark
+when the tracks stop, turn against each other or average less than
+0.08 m/s. It also stays dark if speed data cannot be verified.
+
+The previous force display has been removed. Old force settings in
+mod_configs/DirtTownGauges.ini have no effect.
+
+The dirt estimate uses the game's grain volume and each material's
+bulk density. Engine Load and Track Slip update up to ten times per
+second while you drive. Loaded Blade updates up to five times per
+second. It checks at most 2,048 grains per tick and spreads dense
+loads across several ticks. If the site index is unavailable on a
+large site, Loaded Blade displays dashes until the index is ready.
+No soil physics, drive controls or terrain files are changed.
+
+For diagnostics check mods/modloader.log for "Stock dozer instruments
+ready" on startup and "Stock dozer shelf fitted" when the model loads.
+"Stock dozer gauges submitted" confirms the instruments reached the draw
+list. "Mount uses grade screen" means the game supplied the display
+position. Check "Facing seat" and "upright" for values close to 1.
+"Mount uses body pivot" means the backup mount was used.
+
+Close the game, extract the update into mods and replace both files
+inside DirtTownGauges. Restart to reload the model.
+Your current INI settings are kept.
+
+WHEEL LOADER GAUGE RENDERING
 The instrument keeps 14 fixed draw slots across angle, payload, mode
 and attachment changes. This keeps the draw count stable during dumps.
 If upgrading from 2.2.1, install Dirt Town Experimental Physics
@@ -100,18 +206,19 @@ https://github.com/veilednet/DirtTownModLoader/releases
    If the new file already exists, copy only the shortcut values you want.
    In-game switch assignments keep their existing IDs.
 3. Install one package in the mods folder beside dirttown.exe.
-   - Extract DirtTownGauges-2.3.7-ExtractToMods.zip into mods to get
+   - Extract DirtTownGauges-2.6.5-ExtractToMods.zip into mods to get
      mods/DirtTownGauges/DirtTownGauges.dll and mod.toml.
    - Or place DirtTownGauges.zip intact in mods. An extracted folder
      takes priority, so move any extracted copy out of mods first.
-4. Start Dirt Town, enter the wheel loader and look up and right.
+4. Start Dirt Town and check the switches for your machine in Controls.
 
 The loader is separate. To uninstall, close the game and remove the
 DirtTownGauges folder or ZIP that you installed.
 
 BINDINGS AND TROUBLESHOOTING
-Your in-game assignments take priority. The loader reads "auto level"
-and "angle hold" in mod_configs/DirtTownGauges.ini only as fallback keys
+Your in-game assignments take priority. The loader reads "auto level",
+"angle hold" and "depth perception" in mod_configs/DirtTownGauges.ini
+only as fallback keys
 when the corresponding switch cannot register. If you clear a binding
 in the game, the INI shortcut stays inactive for that registered row.
 
@@ -120,7 +227,7 @@ After opening Controls, look for "Controls menu read Angle Hold" and
 the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.3.7 locates game functions and vehicle fields once at startup.
+Version 2.6.5 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
@@ -143,7 +250,8 @@ the instrument to the game for drawing.
 - If the payload field cannot be verified, the display shows dashes.
 - Unrecognized tools use the generic TOOL label.
 - The INI fallback defaults are Alt+L for Auto Level and Alt+K for
-  Angle Hold. A missing F1 entry alone does not disable the shortcuts.
+  Angle Hold and Alt+P for Depth Perception. A missing F1 entry alone
+  does not disable the shortcuts.
 - If hydraulics cannot be verified, both modes stay off. If the cab
   check fails, the original mesh stays intact.
 - If the shared loader layout is ambiguous, the mod stays inactive.
@@ -161,5 +269,5 @@ contact and fast movement can prevent the tool from reaching the selected angle.
 The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
-This build contains the cab instruments, Angle Hold and Bucket Auto Level.
+This build includes excavator, dozer and loader instruments.
 The separate source archive includes the C++ code under src.
