@@ -1,6 +1,6 @@
 1 VERSIONINFO
- FILEVERSION 2,3,6,0
- PRODUCTVERSION 2,3,6,0
+ FILEVERSION 2,3,7,0
+ PRODUCTVERSION 2,3,7,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0
  FILEOS 0x40004L
@@ -11,12 +11,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Dirt Town Gauges"
-      VALUE "FileVersion", "2.3.6"
-      VALUE "InternalName", "BucketAngle"
-      VALUE "OriginalFilename", "BucketAngle.dll"
-      VALUE "ProductName", "Dirt Town Gauges"
-      VALUE "ProductVersion", "2.3.6"
+      VALUE "FileDescription", "DirtTownGauges"
+      VALUE "FileVersion", "2.3.7"
+      VALUE "InternalName", "DirtTownGauges"
+      VALUE "OriginalFilename", "DirtTownGauges.dll"
+      VALUE "ProductName", "DirtTownGauges"
+      VALUE "ProductVersion", "2.3.7"
     END
   END
   BLOCK "VarFileInfo"

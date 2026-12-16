@@ -1,8 +1,8 @@
-name = "Bucket Angle"
-version = "2.3.6"
+name = "DirtTownGauges"
+version = "2.3.7"
 loader = "4.0.0"
 game = ["any"]
-needs = ["BucketAngle.dll"]
+needs = ["DirtTownGauges.dll"]
 events = ["tick"]
 
 [[setting]]

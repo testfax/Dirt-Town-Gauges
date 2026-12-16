@@ -8,7 +8,7 @@
 
 namespace {
 using namespace bucket;
-constexpr char MOD[]="BucketAngle";
+constexpr char MOD[]="DirtTownGauges";
 const MLApi *ml;
 uintptr_t game;
 controls::Alloc gameAlloc=nullptr;
@@ -331,7 +331,7 @@ void start(){
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v2.3.6 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v2.3.7 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,

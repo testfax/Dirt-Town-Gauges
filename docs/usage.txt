@@ -1,4 +1,4 @@
-DIRT TOWN GAUGES 2.3.6  |  BUCKET ANGLE
+DirtTownGauges 2.3.7
 
 GAUGE RENDERING
 The instrument keeps 14 fixed draw slots across angle, payload, mode
@@ -93,21 +93,25 @@ that supports your game build. The loader must recognize the game
 before it can load native mods.
 https://github.com/veilednet/DirtTownModLoader/releases
 
-1. Close Dirt Town completely. The gauge is fitted when the model loads.
-2. For the ExtractToMods ZIP, extract its BucketAngle folder into the
-   mods folder beside dirttown.exe. Replace both BucketAngle.dll and
-   mod.toml. Move any older BucketAngle ZIPs out of mods.
-   For the full BucketAngle.zip, place that ZIP intact in
-   mods instead and remove any extracted copy first. Extracted folders
-   have priority.
-3. Start Dirt Town, enter the wheel loader and look up and right.
+1. Close Dirt Town. Move any old BucketAngle folder and ZIP out of mods.
+   The loader treats BucketAngle and DirtTownGauges as separate mods.
+2. If you customized fallback shortcuts, rename mod_configs/BucketAngle.ini
+   to DirtTownGauges.ini in the same folder before starting the game.
+   If the new file already exists, copy only the shortcut values you want.
+   In-game switch assignments keep their existing IDs.
+3. Install one package in the mods folder beside dirttown.exe.
+   - Extract DirtTownGauges-2.3.7-ExtractToMods.zip into mods to get
+     mods/DirtTownGauges/DirtTownGauges.dll and mod.toml.
+   - Or place DirtTownGauges.zip intact in mods. An extracted folder
+     takes priority, so move any extracted copy out of mods first.
+4. Start Dirt Town, enter the wheel loader and look up and right.
 
 The loader is separate. To uninstall, close the game and remove the
-BucketAngle folder or ZIP that you installed.
+DirtTownGauges folder or ZIP that you installed.
 
 BINDINGS AND TROUBLESHOOTING
 Your in-game assignments take priority. The loader reads "auto level"
-and "angle hold" in mod_configs/BucketAngle.ini only as fallback keys
+and "angle hold" in mod_configs/DirtTownGauges.ini only as fallback keys
 when the corresponding switch cannot register. If you clear a binding
 in the game, the INI shortcut stays inactive for that registered row.
 
@@ -116,7 +120,7 @@ After opening Controls, look for "Controls menu read Angle Hold" and
 the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.3.6 locates game functions and vehicle fields once at startup.
+Version 2.3.7 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
@@ -124,7 +128,7 @@ Look for "Auto Level and Angle Hold input check" to confirm it reads both
 the loader.curl bindings and hydraulic input. If the binding layout cannot
 be verified, only the hydraulic input is available for the release check.
 
-Look for "BucketAngle" and "Startup discovery" in mods\modloader.log.
+Look for "DirtTownGauges" and "Startup discovery" in mods\modloader.log.
 The line shows the game ID, elapsed time in milliseconds and which
 checks passed. A 1 means the matching layout was found. Check the next
 lines for the hooks that were installed.
@@ -158,5 +162,4 @@ The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
 This build contains the cab instruments, Angle Hold and Bucket Auto Level.
-Remove the previous BucketAngle folder or ZIP before installing this build.
 The separate source archive includes the C++ code under src.

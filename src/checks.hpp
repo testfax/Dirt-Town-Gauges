@@ -1,5 +1,5 @@
 #pragma once
-// Offline checks only. Nothing here is linked into BucketAngle.dll.
+// Offline checks only. Nothing here is linked into DirtTownGauges.dll.
 #include "discovery.hpp"
 #include <assert.h>
 #include <stdio.h>
