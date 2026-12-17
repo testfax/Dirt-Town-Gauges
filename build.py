@@ -39,14 +39,25 @@ def map_game(path, output):
     output.write_bytes(mapped)
 
 
-def run_tests(compiler, games):
+def run_tests(compiler, games, probes, standalone):
     with tempfile.TemporaryDirectory() as folder:
         exe = Path(folder) / ("tests.exe" if os.name == "nt" else "tests")
         subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
                         str(SRC / "tests.cpp"), "-o", str(exe)], check=True)
+        failed = False
+        for path in probes:
+            print("Discovering", path, flush=True)
+            mapped = Path(folder) / "probe.bin"
+            map_game(path, mapped)
+            if subprocess.run([str(exe), "--probe", str(mapped)]).returncode:
+                failed = True
+        if failed:
+            raise SystemExit("One or more game interfaces could not be verified.")
+        if probes and not games and not standalone:
+            return
         subprocess.run([str(exe)], check=True)
         resolver = exe
-        for test in ("hauler", "hauler_clearance", "auto_dump", "excavator_runtime"):
+        for test in ("hauler", "hauler_clearance", "auto_dump", "excavator_runtime", "seat_memory"):
             exe = Path(folder) / (test + (".exe" if os.name == "nt" else ""))
             subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
                             "-I", str(SRC), str(ROOT / "tests" / (test + ".cpp")),
@@ -78,6 +89,8 @@ def build(zig, sdk):
     for path in sorted(SRC.iterdir()):
         if path.suffix in {".hpp", ".cpp", ".rc"}:
             files["docs/source/" + path.name] = path.read_bytes()
+    for name in ("fixtures.hpp", "relocation.hpp"):
+        files["docs/tests/" + name] = (ROOT / "tests" / name).read_bytes()
     archive = OUTPUT / "DirtTownGauges.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for name, data in sorted(files.items()):
@@ -112,15 +125,17 @@ def build(zig, sdk):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="Run standalone tests only")
+    parser.add_argument("--probe", action="append", default=[], type=Path,
+                        help="Report discovered features for another game build (repeatable)")
     parser.add_argument("--game", action="append", default=[], type=Path,
                         help="Run offline compatibility tests against dirttown.exe (repeatable)")
     parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"), help="Host C++ compiler")
     parser.add_argument("--zig", default="zig", help="Zig executable")
     parser.add_argument("--sdk", type=Path, help="Directory containing modloader.h")
     args = parser.parse_args()
-    if args.test or args.game:
-        run_tests(args.cxx, args.game)
+    if args.test or args.game or args.probe:
+        run_tests(args.cxx, args.game, args.probe, args.test)
     elif args.sdk:
         build(args.zig, args.sdk.resolve())
     else:
-        parser.error("Choose --test, --game or --sdk")
+        parser.error("Choose --test, --probe, --game or --sdk")

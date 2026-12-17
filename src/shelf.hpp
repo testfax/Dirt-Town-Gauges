@@ -16,7 +16,7 @@ constexpr unsigned slipGlyph(int slip,unsigned i){
     return slip<threshold[i]?hidden:lamp+(i<6?i/2:3);
 }
 constexpr float unit=.00126f, offset=.248f;
-struct Path {const char* text;size_t n;};
+using Path=ItemId;
 // The file reader also receives paths relative to the game data root.
 inline bool stockPath(const Path& p){
     if(!p.text || !p.n || p.n>=4096)return false;
@@ -39,9 +39,6 @@ inline bool stockPath(const Path& p){
         }
     }
     return component;
-}
-inline bool stockName(Path id){
-    return id.n==5 && id.text && !memcmp(id.text,"dozer",5);
 }
 // Drop the two windows 22 mm below the 2.5.0 position. The shelf lip
 // previously crossed the top of the text from the driving position.
@@ -83,14 +80,14 @@ inline bool basis(Vec x,Vec y,Vec z){
 // Called only after the game's grade display and render context layout
 // have been matched. Keep the origin in double precision, as the game does.
 inline bool liveShelf(uintptr_t m,uintptr_t rig,uintptr_t context,Pose& out,Frame* local=nullptr){
-    if(!m || !context || rig!=m+0x1070)return false;
+    if(!m || !context || rig!=m+layout.dozer.f.rig+0x30)return false;
     const uintptr_t base=rig-0x30;
-    if(read<uint8_t>(base+0x260)!=1)return false;
-    const auto spec=read<uintptr_t>(m+0x1028);
+    if(read<uint8_t>(base+layout.dozer.f.grade)!=1)return false;
+    const auto spec=read<uintptr_t>(m+layout.dozer.f.spec);
     if(!spec)return false;
-    Frame f{read<Vec>(base+0x270),read<Vec>(base+0x280),
-            read<Vec>(base+0x290),read<Vec>(base+0x2a0)};
-    const Vec off=read<Vec>(spec+0x8f4);
+    Frame f{read<Vec>(base+layout.dozer.f.frame),read<Vec>(base+layout.dozer.f.frame+16),
+            read<Vec>(base+layout.dozer.f.frame+32),read<Vec>(base+layout.dozer.f.frame+48)};
+    const Vec off=read<Vec>(spec+layout.dozer.f.offset);
     if(!basis(f.x,f.y,f.z) || !f.t.valid() || !(off.dot(off)<4.f))return false;
     const auto body=read<Pose>(context+0x20);
     if(!basis(body.x,body.y,body.z))return false;
@@ -175,6 +172,15 @@ inline bool build(Dial& d){
     return !d.failed && d.nr==slots;
 }
 inline bool panel(const LiveMesh& mesh,unsigned& start){return suffix(mesh,start,tag,slots);}
+inline bool dozerType(uintptr_t game,uintptr_t m,const Profile& p){
+    return m && p.table && read<uintptr_t>(m)==game+p.table;
+}
+inline bool stockDozer(uintptr_t game,uintptr_t m,const Profile& p){
+    if(!dozerType(game,m,p) || !p.mesh || !layout.stock.matches(m,Equipment::Dozer))return false;
+    auto mesh=read<const LiveMesh*>(m+p.mesh);
+    unsigned start=0;
+    return mesh && panel(*mesh,start);
+}
 // Resolve digits and light thresholds on a changed sample. The draw path
 // only copies byte indices and positions the face using the current pose.
 struct Face {

@@ -7,7 +7,7 @@ namespace bucket::blade {
 // lower cadence, a hard visit cap and a time target checked between groups.
 constexpr uint32_t batch=2048, chunk=256, intervalMs=100, loadIntervalMs=200;
 constexpr uint32_t sliceMicros=50;
-constexpr float grainVolume=.00125f; // m³ per loose grain, checked against the game
+
 struct Result {
     uintptr_t machine=0;
     int engine=-1,hundredths=-1,slip=-1;
@@ -17,24 +17,24 @@ struct Result {
 // the more heavily loaded track. Only effort in the commanded direction
 // counts. Braking or rolling without a command cannot create drive load.
 inline float trackEffort(uintptr_t track){
-    const float command=read<float>(track+0x44);
-    const float limit=read<float>(track+0x48);
-    const float force=read<float>(track+0x54);
+    const float command=read<float>(track+layout.dozer.f.command);
+    const float limit=read<float>(track+layout.dozer.f.limit);
+    const float force=read<float>(track+layout.dozer.f.force);
     if(!isfinite(command) || !isfinite(force) || !isfinite(limit) || limit<=0 ||
        command==0 || (command>0 ? force<=0 : force>=0))return 0;
     return clamp(fabsf(force)/fmaxf(1.f,limit),0,1);
 }
 inline float driveEffort(uintptr_t m){
-    const auto first=read<uintptr_t>(m+0xf30),end=read<uintptr_t>(m+0xf38);
-    constexpr unsigned stride=0x78;
+    const auto first=read<uintptr_t>(m+layout.dozer.f.tracks),end=read<uintptr_t>(m+layout.dozer.f.tracks+8);
+    const unsigned stride=layout.dozer.f.stride;
     if(first<0x10000 || (first&3) || end>0x7fffffffffffULL || end<first ||
        end-first!=2*stride)return 0;
     return fmaxf(trackEffort(first),trackEffort(first+stride));
 }
 inline int enginePercent(uintptr_t m,const Profile& p){
     if(!p.engine || !m)return -1;
-    if(read<uint8_t>(m+0xa0))return 0;
-    auto power=read<uintptr_t>(m+0x16a0);
+    if(read<uint8_t>(m+layout.dozer.f.disabled))return 0;
+    auto power=read<uintptr_t>(m+layout.dozer.f.engine);
     if(!power)return 0;
     if(power<0x10000 || power>0x7ffffffffffcULL || (power&3))return -1;
     const float load=read<float>(power);
@@ -72,16 +72,17 @@ struct Source {
     Span loose,materials;
     unsigned count=0,kinds=0;
     bool open(uintptr_t site,uintptr_t machine,const Profile& p){
-        auto q=read<Quat>(machine+0x1480);
+        if(!p.grains || !p.materials || !layout.dozer.f.materialStride || !layout.dozer.f.volume)return false;
+        auto q=read<Quat>(machine+layout.dozer.f.rotation);
         float norm=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
         if(!(norm>.98f && norm<1.02f))return false;
-        Vec center{float(read<double>(machine+0x1460)),float(read<double>(machine+0x1468)),
-                   float(read<double>(machine+0x1470))};
+        Vec center{float(read<double>(machine+layout.dozer.f.centre)),float(read<double>(machine+layout.dozer.f.centre+8)),
+                   float(read<double>(machine+layout.dozer.f.centre+16))};
         if(!(center.dot(center)<1.e12f))return false;
         blade={rotate(q,{1,0,0}),rotate(q,{0,1,0}),rotate(q,{0,0,1}),center};
         loose=read<Span>(site+p.grains);
         materials=read<Span>(site+p.materials);
-        return loose.size(sizeof(Grain),4194304,count) && materials.size(0x170,4096,kinds) && kinds;
+        return loose.size(sizeof(Grain),4194304,count) && materials.size(layout.dozer.f.materialStride,4096,kinds) && kinds;
     }
 };
 // Count connected bands of mobile and resting material at the blade. A
@@ -96,10 +97,10 @@ struct Load {
         float x=d.dot(src.blade.x),y=d.dot(src.blade.y),z=d.dot(src.blade.z);
         if(!(x>=-2.04f && x<2.04f && y>=-.53f && y<1.14f && z>=-.14f && z<1.66f))return true;
         if(g.material>=src.kinds)return false;
-        float density=read<float>(src.materials.first+g.material*0x170+0xbc);
+        float density=read<float>(src.materials.first+g.material*layout.dozer.f.materialStride+layout.dozer.f.density);
         if(!(density>=0.f && density<=15000.f))return false;
         unsigned lane=unsigned((x+2.04f)/.51f),row=unsigned((z+.14f)/.30f);
-        if(lane<8 && row<6)mass[lane][row]+=density*grainVolume;
+        if(lane<8 && row<6)mass[lane][row]+=density*layout.dozer.f.volume;
         return true;
     }
     int result()const{
@@ -126,14 +127,14 @@ struct Grid {
         return openAt(site,s.count,mid.x,mid.z);
     }
     bool openAt(uintptr_t site,unsigned count,float cx,float cz){
-        float step=read<float>(site+0x3a54);
-        width=read<unsigned>(site+0x3a44);height=read<unsigned>(site+0x3a48);
-        int ox=read<int>(site+0x3a64),oz=read<int>(site+0x3a68);
+        float step=read<float>(site+layout.terrain.step);
+        width=read<unsigned>(site+layout.terrain.size);height=read<unsigned>(site+layout.terrain.size+4);
+        int ox=read<int>(site+layout.terrain.origin),oz=read<int>(site+layout.terrain.origin+4);
         if(!width || width>32768 || !height || height>32768 || !(step>=.225f && step<=1.f) ||
            ox < -10000000 || ox>10000000 || oz < -10000000 || oz>10000000)return false;
         left=int(floorf(cx/step))-ox-11;
         back=int(floorf(cz/step))-oz-11;
-        heads=read<Span>(site+0x25b88);links=read<Span>(site+0x25ba0);
+        heads=read<Span>(site+layout.terrain.heads);links=read<Span>(site+layout.terrain.links);
         unsigned n=0;
         return heads.size(4,1u<<30,n) && n>=width*height &&
                links.size(4,4194304,n) && n>=count;
@@ -169,8 +170,8 @@ struct Sampler {
         if(value.machine!=m || world!=site){*this={};value.machine=m;world=site;}
         if(now>=nextDrive){
             value.engine=enginePercent(m,p);
-            value.slip=p.motion ? slipPercent(read<float>(m+0x6ac),
-                read<float>(m+0x13b0),read<float>(m+0x13b4)) : -1;
+            value.slip=p.motion ? slipPercent(read<float>(m+layout.dozer.f.speed),
+                read<float>(m+layout.dozer.f.sides),read<float>(m+layout.dozer.f.sides+4)) : -1;
             nextDrive=now+intervalMs;
         }
         if(!cursor && now<nextLoad)return 0;

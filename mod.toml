@@ -1,5 +1,5 @@
 name = "DirtTownGauges"
-version = "2.8.1"
+version = "1.0.0"
 loader = "4.0.0"
 game = ["any"]
 needs = ["DirtTownGauges.dll"]
@@ -34,3 +34,13 @@ help = "Fallback for Dump Rate Up. Increase the target by 0.5 t/s."
 name = "dump rate down"
 default = "Alt+PageDown"
 help = "Fallback for Dump Rate Down. Decrease the target by 0.5 t/s."
+
+[[setting]]
+name = "reset tilt turn"
+default = "Alt+R"
+help = "Fallback for Reset Tilt & Turn in Excavator Switches. Returns the fitted tiltrotator to zero."
+
+[[setting]]
+name = "lock tilt turn"
+default = "Alt+T"
+help = "Fallback for Lock Tilt & Turn in Excavator Switches. Press again to release the lock."

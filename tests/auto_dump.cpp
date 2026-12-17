@@ -1,5 +1,6 @@
 // Run the same control and callback bodies as the DLL against a simulated
 // actuator. The simple flow models exercise feedback, not game calibration.
+#include "preferences.hpp"
 #include "auto_dump.hpp"
 #include "hauler.hpp"
 #include <cstdio>
@@ -52,6 +53,8 @@ float shown(){
 }
 void binding(){
     game=uintptr_t(activate)-16;layout.hauler.wake=16;
+    layout.hauler.table=24;
+    put(m,game+layout.hauler.table);put(m+layout.stock.classSource,ItemId{"hauler_22",9});
     put(m+0x1158,uintptr_t(spec));put(m+0x1780,uintptr_t(joints));
     put(m+0x1168,11u);put(m+0x116c,12u);put(m+0x1170,13u);
     put(uintptr_t(spec)+0x890,60.f);put(uintptr_t(spec)+0x894,.2f);
@@ -60,6 +63,9 @@ void binding(){
     for(unsigned i=0;i<20000;i++){tick();assert(step(30,4000,.4f)==.4f);}
     assert(!api.calls && !wakes && !shown());
     tick(true);assert(shown()==3);
+    put(m+layout.stock.classSource,ItemId{"hauler_mod",10});
+    assert(step(20,3000,.41f)==.41f && !shown() && !wakes);
+    put(m+layout.stock.classSource,ItemId{"hauler_22",9});tick(true);assert(shown()==3);
     tick(false,true);assert(shown()==3.5f);
     tick(false,true,true);assert(shown()==3.5f);
     tick(false,false,true);assert(shown()==3);
@@ -71,14 +77,28 @@ void binding(){
     tick(true);assert(step(40,-1,0)==0 && !shown());
     tick(true);step(40,std::numeric_limits<float>::quiet_NaN(),0);assert(!shown());
     tick(true);tick(false,false,false,0);assert(!shown());
-    tick(true);put(w+0x16d44,2u);tick();assert(!shown());
+    tick();assert(shown()==3 && step(35,5000,0)==0);
+    tick(false,true);assert(shown()==3.5f);
+    uint8_t spare[sizeof rig];memcpy(spare,rig,sizeof rig);
+    auto other=uintptr_t(spare);put(other+layout.stock.classSource,ItemId{"hauler_45",9});
+    tick(false,false,false,other);assert(!assist::selected());
+    tick(true,false,true,other);assert(assist::selected()==other && assist::control.rate.target()==2.5f);
+    tick();assert(shown()==3.5f);
+    for(int i=0;i<60;++i)assert(!step(32,6000,0));
+    assert(step(32,6000,-.5f)==-.5f && step(9,6000,-.5f)==-.5f);
+    assert(step(5,6000,-.5f)==-.5f && step(0,6000,0)==0 && shown()==3.5f);
+    assert(step(15,5500,0)>0);
+    tick(false,false,false,other);assert(assist::control.rate.target()==2.5f);
+    tick();assert(shown()==3.5f && !step(15,5500,0));
+    puts("PASS. Independent Auto Dump switches and 0.5 t/s targets. Re-entering above 10 degrees waits for a fresh cycle.");
+    put(w+0x16d44,2u);tick();assert(!shown());
     tick(true);put(m+0x1168,22u);assert(step(30,1000,.6f)==.6f && !shown());
     put(m+0x1168,11u);
     api.session=1;api.player=1;api.sim=0;
     tick(true);assert(!shown());
     api.sim=1;tick(true);assert(shown()==3);
     api.sim=0;tick();assert(!shown() && step(35,1000,0)==0);
-    api.session=0;tick(true);
+    api.session=0;tick();assert(shown()==3 && !step(36,1000,0) && !step(5,1000,0));
     for(int i=0;i<30;i++)assert(step(36,1000,0)>=0);
     for(int i=0;i<24;i++)assert(step(36,0,0)==0);
     step(36,1000,0);assert(assist::control.phase==Phase::Metering);
@@ -257,6 +277,24 @@ void returnTests(){
     assert(c.phase==Phase::Armed);
     printf("PASS. %u empty returns including payload residue, power interruption, delayed hinge, measured zero confirmation, noise and second lift.\n",runs);
 }
-int main(){
+#include "fixtures.hpp"
+void relocatedInput(){
+    auto& f=layout.hauler.f;
+    auto saved=f;
+    f.spec=0x11a8;f.joints=0x1820;f.target=0x18;f.tip=0x1398;f.kg=0x1500;
+    f.maxTip=0x8c0;f.rate=0x8c4;
+    put(m+f.spec,uintptr_t(spec));put(m+f.joints,uintptr_t(joints));
+    put(m+f.kg,7200.f);put(m+f.tip,27.f*rad);
+    put(m+saved.kg,-1.f);put(m+saved.tip,0.f);
+    put(uintptr_t(spec)+f.maxTip,60.f);put(uintptr_t(spec)+f.rate,.18f);
+    put(uintptr_t(joints)+f.target,20.f*rad);
+    const auto in=readInput(m,0,1,.01f);
+    assert(in.valid() && in.kg==7200 && in.tip==27.f*rad && in.hingeTarget==20.f*rad);
+    assert(in.limit==60.f*rad && in.speed==.18f);
+    f=saved;
+    memset(rig,0,sizeof rig);memset(spec,0,sizeof spec);memset(joints,0,sizeof joints);
+    puts("PASS. Auto Dump reads relocated fields while obsolete offsets contain invalid values.");
+}
+int main(){mockFields(layout);relocatedInput();
     binding();extremes();cycles();pulseLoad();overrides();returnTests();
 }

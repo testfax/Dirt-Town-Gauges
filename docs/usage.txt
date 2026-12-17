@@ -1,4 +1,20 @@
-DirtTownGauges 2.8.1
+DirtTownGauges 1.0.0
+
+STOCK VEHICLES
+
+The gauges use the game's stock class IDs for the large wheel loader
+(large_loader), excavator, dozer and articulated hauler (hauler).
+Numbered deliveries such as dozer_2 and large_loader_12 keep their gauges.
+Only the last underscore and numeric suffix are removed. A different
+class such as dozer_custom stays separate. Changing a tool does not
+change the vehicle class. Money Matters is not required.
+
+The DLL checks the built-in catalog, vehicle methods, field locations,
+model interfaces and controls when the game starts. It finds control
+rows by ID at registration and when the controls menu rebuilds.
+Look for "Stock item IDs" and "Startup layout" in mods/modloader.log.
+New layouts or renamed classes can require an update. Features that
+cannot be verified stay off. Check the indicated machine in the cab.
 
 STOCK ARTICULATED HAULER
 
@@ -28,7 +44,10 @@ lift, movements within -10% to +10% inclusive are ignored. Move
 beyond that band in either direction while dumping or returning to
 turn Auto Dump off and resume manual control. The green strip clears.
 Use the switch to cancel at any time or to enable Auto Dump again.
-Leaving the seat or losing simulation authority turns the switch off.
+Leaving the seat or losing simulation authority stops movement.
+Each hauler keeps its Auto Dump switch and rate for this job. Returning
+with a raised bed waits for you to lower it to 10 degrees or less
+and start a fresh lift. A deliberate off/on cycle can start it now.
 
 Look for "Hauler Auto Dump ready" in mods/modloader.log. A change to
 the hoist that fails the startup checks leaves the monitors available.
@@ -42,10 +61,15 @@ at 30 degrees, with earlier warnings for a raised bed or extreme side
 imbalance. Warnings are estimates and never change the controls.
 
 The screen beside the black mount shows the actual dump-body angle,
-a moving bed and hydraulic ram, payload in tonnes, recorded volume
-and remaining space to the bed rails in cubic metres. Remaining space
-is a geometric estimate. The dump rate is measured in tonnes per
-second over a short rolling window.
+a moving bed and hydraulic ram, payload in tonnes and dump rate in
+tonnes per second over a short rolling window.
+
+VOLUME combines loose and settled material in the current bed.
+REMAINING estimates unused space up to the rails in cubic metres.
+It decreases as you load, stops at zero when full and increases as
+you unload. Below 0.5 kg of payload the gauge shows zero volume and
+the full estimated capacity, even before the bed comes down. A load
+with no measurable material volume shows dashes on both rows.
 
 Upper right shows left/right and front/rear wheel load shares including
 vehicle weight. Rear combines both rear axles. ARTIC LIMIT lights at
@@ -59,16 +83,40 @@ bed down is excluded. Up to 16 haulers retain separate session totals.
 There is no persistent save or network traffic for these readings.
 
 The mod fits the cab when its model is read. It refreshes the displays up
-to 20 times a second and samples the local volume record up to four
-times a second. The selected hoist uses feedback each physics step. In mods/modloader.log, look for the three messages
+to 20 times a second. It checks the bed record and up to 16 material
+counters on refill and every 250 ms while loaded. The selected hoist
+uses feedback each physics step. In mods/modloader.log, look for the three messages
 "Stock articulated hauler ready", "Hauler cab fitted" and
 "Hauler submitted two dials and three monitors".
 
 STOCK EXCAVATOR
+Open Controls > Excavator > Switches to assign all three actions.
+Below the larger Depth and Tonnage readings, each switch has its own
+row. Green On and red Off show the settings. Each excavator remembers
+them for this job. Lock Tilt & Turn appears with a fitted tiltrotator.
+
+Yellow Auto means Grade Hold is enabled. Both tilt and turn are
+available to the game at the same time. Grade Hold stops a pending
+reset and takes priority over both tiltrotator switches. Turning
+Grade Hold off restores the prior manual lock. Press Reset again if
+needed. The game manages Grade Hold itself.
+
+Lock Tilt & Turn (Left Alt + T) holds the current tilt and turn.
+Press again to restore manual control. Bucket curl, boom and gripper
+controls remain available. Reset Tilt & Turn (Left Alt + R) returns
+both axes to 0 degrees on one press. A locked unit stays locked after
+the reset. When unlocked, moving either axis past 10% cancels a reset.
+Automatic return stops after 30 seconds if the unit cannot reach zero.
+
+F1 shows the tiltrotator controls while a unit is fitted and you have
+local simulation authority. Removing or replacing the tiltrotator clears
+the lock. Leaving the seat or losing authority cancels a reset. Look for
+"Excavator tiltrotator ready" in mods/modloader.log.
+
 Go to Controls > Excavator > Switches > Depth Perception.
 The default is Left Alt + P. Assign a keyboard, controller or joystick
 button here. Press once to show the pale-yellow ground ring below the
-active tool. Press again to disable it. Leaving the seat turns it off.
+active tool. Press again to disable it. It resumes on re-entry.
 
 The ring sits below the bucket teeth, between the rock claw jaws or
 under the breaker chisel. Other tools use the game’s tip position.
@@ -213,7 +261,8 @@ Release again to resume.
 
 Press Angle Hold again or enable Bucket Auto Level to turn Hold off.
 Leaving the loader, losing control or removing the tool pauses assistance.
-When control resumes or the tool changes, Hold captures the current angle.
+The same loader and tool keep the saved angle when you return.
+Hold captures a new angle when the tool changes.
 The return needs hydraulic power. Neither switch displays a notification
 at the top of the screen.
 
@@ -227,7 +276,7 @@ and at any dump angle. Interrupt the return and release again to resume.
 Gamepad or joystick bucket input from -10 percent through +10 percent
 counts as centered. Beyond that range, or while any curl or dump key is
 held, you have manual control. Once level, Auto assists during lifts and
-lowers. Press again to turn it off. Leaving the loader turns it off.
+lowers. Press again to turn it off. The setting is saved per loader for this job.
 
 Changing the attachment cancels a pending return. A return stops after
 four seconds without measurable progress. Time spent holding a control
@@ -270,7 +319,7 @@ https://github.com/veilednet/DirtTownModLoader/releases
    If the new file already exists, copy only the shortcut values you want.
    In-game switch assignments keep their existing IDs.
 3. Install one package in the mods folder beside dirttown.exe.
-   - Extract DirtTownGauges-2.8.1-ExtractToMods.zip into mods to get
+   - Extract DirtTownGauges-1.0.0-ExtractToMods.zip into mods to get
      mods/DirtTownGauges/DirtTownGauges.dll and mod.toml.
    - Or place DirtTownGauges.zip intact in mods. An extracted folder
      takes priority, so move any extracted copy out of mods first.
@@ -281,7 +330,8 @@ DirtTownGauges folder or ZIP that you installed.
 
 BINDINGS AND TROUBLESHOOTING
 Your in-game assignments take priority. The loader reads "auto level",
-"angle hold", "depth perception", "auto dump", "dump rate up" and
+"angle hold", "depth perception", "reset tilt turn", "lock tilt turn",
+"auto dump", "dump rate up" and
 "dump rate down" in mod_configs/DirtTownGauges.ini as fallback keys
 when the corresponding switch cannot register. If you clear a binding
 in the game, the INI shortcut stays inactive for that registered row.
@@ -291,7 +341,7 @@ After opening Controls, look for "Controls menu read Angle Hold" and
 the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.8.1 locates game functions and vehicle fields once at startup.
+Version 1.0.0 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
@@ -314,11 +364,12 @@ the instrument to the game for drawing.
 - If the payload field cannot be verified, the display shows dashes.
 - Unrecognized tools use the generic TOOL label.
 - The INI fallback defaults are Alt+L for Auto Level and Alt+K for
-  Angle Hold and Alt+P for Depth Perception. A missing F1 entry alone
-  does not disable the shortcuts.
+  Angle Hold, Alt+P for Depth Perception, Alt+R for Reset Tilt & Turn
+  and Alt+T for Lock Tilt & Turn. A missing F1 entry alone does not
+  disable the shortcuts.
 - If hydraulics cannot be verified, both modes stay off. If the cab
   check fails, the original mesh stays intact.
-- If the shared loader layout is ambiguous, the mod stays inactive.
+- An unverified shared mesh interface disables the added cab geometry.
 
 COMPATIBILITY
 The mod adds a rigid visual part to the rear cab's mesh in memory. It fits
@@ -333,5 +384,5 @@ contact and fast movement can prevent the tool from reaching the selected angle.
 The game's hold, float and coupling routines take priority. In multiplayer
 the mod checks that your game simulates the loader before enabling control.
 
-This build includes excavator, dozer and loader instruments.
+This build includes excavator, dozer, loader and hauler instruments.
 The separate source archive includes the C++ code under src.

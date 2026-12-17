@@ -478,7 +478,7 @@ inline View display(uintptr_t machine,const Readout& v){
     f.number(Balance,66,50,14,valid?fabsf(v.steer):-1,2,0);
     return f;
 }
-inline bool present(unsigned start,ItemList* list,size_t prior,const Mount& mt,const View& f){
+inline bool present(unsigned start,ItemList* list,size_t prior,const Mount& mt,const View& f,bool show=true){
     if(!list || !list->first || list->end>list->limit || f.used!=slots || !mt.unit)return false;
     size_t total=(uintptr_t(list->end)-uintptr_t(list->first))/sizeof(Item);
     if(total>10000000 || prior>total || total-prior<slots)return false;
@@ -489,6 +489,10 @@ inline bool present(unsigned start,ItemList* list,size_t prior,const Mount& mt,c
             unsigned k=1;
             while(k<slots && group[k].range==start+k)++k;
             if(k==slots){
+                if(!show){
+                    for(unsigned j=0;j<slots;j++)group[j].range=uint16_t(start+Hidden);
+                    return true;
+                }
                 Pose ref=group->pose;
                 for(unsigned j=0;j<Stations;j++){
                     auto& p=group[j].pose;

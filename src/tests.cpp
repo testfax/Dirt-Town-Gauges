@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "../tests/fixtures.hpp"
 #include "checks.hpp"
 #include <stdlib.h>
 #include "blade_tests.hpp"
@@ -26,6 +27,27 @@ void* testAlloc(size_t bytes){
     if(failAfter==allocations)return nullptr;
     allocations++;
     return malloc(bytes);
+}
+void checkReorderedRegistry(){
+    using namespace controls;
+    auto original=layout.keys;
+    auto& k=layout.keys;
+    k.hauler=17;k.haulerScope=32;k.armAxis=11;k.armMask=0x50;k.mask=0x40;k.gateMask=0x10;
+    Control rows[9]{};Definition* defs[9]{};
+    Registry reg{{rows,rows+4,rows+9},{},{defs,defs+4,defs+9}};
+    rows[0].id="machines.lift";rows[0].scope=32;rows[0].kind=2;
+    rows[0].axis=11;rows[0].machines=0x50;
+    rows[1].id="loader.curl";rows[1].scope=k.loaderScope;rows[1].kind=2;rows[1].axis=k.curlAxis;
+    rows[2].id="machines.tailgate_lock";rows[2].scope=32;rows[2].section="SWITCHES";rows[2].machines=0x10;
+    rows[3].id="another_mod.switch";
+    Switch sw{&autoDumpSpec};
+    assert(axis(&reg,true)==0 && axis(&reg,false)==1 && inputContext(haulerContext)==17);
+    assert(sw.add(&reg,testAlloc,testRelease)==4 && f1Row(rows[4]) && rows[4].machines==0x40);
+    std::swap(rows[4],rows[0]);std::swap(defs[4],defs[0]);
+    assert(sw.add(&reg,testAlloc,testRelease)==0 && axis(&reg,true)==4 && reg.rows.end==rows+5);
+    rows[3]=rows[4];assert(axis(&reg,true)<0 && sw.add(&reg,testAlloc,testRelease)<0);
+    layout.keys=original;
+    puts("PASS. Live control registry moved after registration, row zero, changed mask, scope and axis, duplicate refusal.");
 }
 void checkHaulerRows(controls::Registry& reg,controls::Bindings* b){
     using namespace controls;
@@ -56,6 +78,35 @@ void checkHaulerRows(controls::Registry& reg,controls::Bindings* b){
         }
     }
     assert(int(reg.rows.end-reg.rows.first)==n+3);
+}
+void checkTiltRows(controls::Registry& reg,controls::Bindings* b){
+    using namespace controls;
+    Switch buttons[]={{&resetSpec},{&lockSpec}};
+    int n=int(reg.rows.end-reg.rows.first);
+    auto& mask=layout.excavator.rot.mask;
+    auto saved=mask;mask=0;
+    assert(buttons[0].add(&reg,testAlloc,testRelease,b)<0);
+    mask=0x200;
+    for(int i=0;i<2;++i){
+        auto& button=buttons[i];
+        assert(button.add(&reg,testAlloc,testRelease,b)==n+i);
+        auto row=reg.rows.first[n+i];
+        assert(!strcmp(row.title,i?"Lock Tilt & Turn":"Reset Tilt & Turn"));
+        assert(!strcmp(row.section,"SWITCHES") && row.scope==layout.keys.excavatorScope);
+        assert(row.machines==mask && f1Row(row) && !row.axis && !row.kind);
+        row.machines=0x80;assert(!f1Row(row));
+        assert(button.spec->context==excavatorContext && !strcmp(button.key.str,i?"Left Alt + T":"Left Alt + R"));
+        if(b){
+            auto& slot=b->current.first[n+i].device[0].primary;
+            assert(slot.code==(i?23:21) && slot.modifierCode==226);
+            slot.code=79;
+            b->current.first[n+i].device[2].primary.type=2;
+            assert(button.add(&reg,testAlloc,testRelease,b)==n+i && slot.code==79 &&
+                   b->current.first[n+i].device[2].primary.type==2);
+        }
+    }
+    assert(reg.rows.end-reg.rows.first==n+2);
+    mask=saved;
 }
 void testControls(){
     using namespace bucket::controls;
@@ -122,15 +173,15 @@ void testControls(){
             Switch depth{&depthSpec};
             assert(depth.add(&registry,testAlloc,testRelease)==-1);
             auto& horn=registry.rows.first[35];
-            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=excavatorScope;
+            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=layout.keys.excavatorScope;
             int third=depth.add(&registry,testAlloc,testRelease);
             assert(third==int(n+2) && depth.add(&registry,testAlloc,testRelease)==third);
             auto& z=registry.rows.first[third];
             assert(f1Row(z) && z.scope==9 && z.kind==0 && z.owner==-1);
             assert(!strcmp(z.section,"SWITCHES") && !strcmp(z.title,"Depth Perception"));
             assert(!strcmp(z.id,"excavator.depth_perception") && !strcmp(depth.key.str,"Left Alt + P"));
-            Control bad=z;bad.scope=loaderScope;assert(!f1Row(bad));
-            checkHaulerRows(registry,nullptr);
+            Control bad=z;bad.scope=layout.keys.loaderScope;assert(!f1Row(bad));
+            checkHaulerRows(registry,nullptr);checkTiltRows(registry,nullptr);
             assert(allocations==releases);
             free(registry.rows.first);free(registry.definitions.first);
         }
@@ -189,14 +240,14 @@ void testControls(){
         }
         if(failure==5){
             auto& horn=reg.rows.first[35];
-            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=excavatorScope;
+            horn.id="excavator.horn";horn.section="SWITCHES";horn.scope=layout.keys.excavatorScope;
             Switch depth{&depthSpec};
             assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && check(b.overrides,107));
             auto& slot=b.current.first[106].device[0].primary;
             assert(slot.code==19 && slot.type==1 && slot.modifierCode==226);
             slot.code=51;
             assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && slot.code==51);
-            checkHaulerRows(reg,&b);
+            checkHaulerRows(reg,&b);checkTiltRows(reg,&b);
             assert(b.current.first[106].device[0].primary.code==51);
             assert(b.defaults.first[106].device[0].primary.code==19);
             assert(b.current.first[105].device[0].primary.code==59);
@@ -208,6 +259,7 @@ void testControls(){
         free(b.current.first);free(b.defaults.first);free(b.overrides.first);
         free(reg.rows.first);free(reg.definitions.first);
     }
+    puts("PASS. Reset and Lock Tilt & Turn in Excavator Switches, mask, keyboard defaults, rebind, joystick and duplicate protection.");
     puts("PASS Late control registration, unchanged user bindings, all five allocation failures");
     puts("PASS Loader control registration, allocation failure, other custom controls and duplicate protection");
 }
@@ -648,8 +700,9 @@ void testAutoRelease(uintptr_t game,uintptr_t m,uintptr_t tool,uintptr_t ram){
 }
 
 int main(int argc,char** argv){
+    if(argc==3 && !strcmp(argv[1],"--probe"))return checks::probe(argv[2],true)?0:1;
     checks::patterns();
-    layout=checks::fixture();
+    layout=checks::fixture();mockFields(layout);
     if(argc>1 && !checks::probe(argv[1])){
         fputs("The supplied image did not pass full compatibility checks.\n",stderr);
         return 1;
@@ -662,6 +715,29 @@ int main(int argc,char** argv){
     blade::test::sampling();
     blade::test::panels();
     if(argc==1)blade::test::benchmark();
+    {
+        const auto backup=layout.stock;
+        for(auto offset:{8u,40u}){
+            layout.stock.classSource=offset;
+            uint8_t body[128]{};
+            const uintptr_t m=uintptr_t(body);
+            writeAt(m,uintptr_t(0x2340));
+            for(unsigned i=0;i<equipmentCount;i++){
+                for(auto suffix:{"","_2","_008","_1024","_custom","_2x","_11_2","_","x"}){
+                    char name[64]{};
+                    snprintf(name,sizeof name,"%s%s",itemKeys[i],suffix);
+                    writeAt(m+offset,ItemId{name,strlen(name)});
+                    bool expected=!strcmp(suffix,"") || !strcmp(suffix,"_2") || !strcmp(suffix,"_008") || !strcmp(suffix,"_1024");
+                    for(unsigned j=0;j<equipmentCount;j++)
+                        assert(stockMachine(0x2300,m,0x40,Equipment(j))==(expected && i==j));
+                    assert(!stockMachine(0x2300,m,0x48,Equipment(i)));
+                }
+            }
+        }
+        layout.stock=backup;
+        puts("PASS. All stock classes, original and numbered deliveries, shifted ID views, wrong classes and similar mod IDs.");
+    }
+    checkReorderedRegistry();
     testControls();
     testBucketBindings();
     testMount();
@@ -677,6 +753,7 @@ int main(int argc,char** argv){
     }
     uintptr_t site=(uintptr_t)sim,m=(uintptr_t)machine,tool=(uintptr_t)part,game=0x140000000ull;
     writeAt(m,game+layout.wheelLoader);
+    writeAt(m+layout.stock.classSource,ItemId{"large_loader_23",15});
     Reading rd{};
     assert(!sample(game,0,rd));
     assert(!sample(game,m,rd));
@@ -947,6 +1024,11 @@ void testDisplay(uintptr_t game,uintptr_t m){
     writeAt(m+layout.payloadKg,0.f);
     writeAt(m+layout.orientation,orientation(-14,118));
     for(unsigned i=0;i<Count;++i)items[1+i].range=base+i;
+    auto originalId=read<ItemId>(m+layout.stock.classSource);
+    writeAt(m+layout.stock.classSource,ItemId{"large_loader_mod",16});
+    ItemList other{items,items+1+Count,items+1+Count};
+    assert(!display(game,m,&model,&other,1,{}) && other.end==items+1 && !memcmp(items,&stock,sizeof stock));
+    writeAt(m+layout.stock.classSource,originalId);
     ItemList bad{items,items+1+Count,items+1+Count};
     items[Count].range=0;
     assert(!display(game,m,&model,&bad,1,{}) && bad.end==bad.limit);

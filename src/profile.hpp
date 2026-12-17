@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "dozer_probe.hpp"
+#include "classes.hpp"
 #include "excavator_probe.hpp"
 #include "hauler_probe.hpp"
 
@@ -19,8 +20,18 @@ struct Profile {
     uint32_t hydraulicCall,hydraulicUpdate;
     uint32_t initSite,getRegistry,menuSite,contextSite,getBindings,defaultSite,parseSlot;
     uint32_t inputSite,collectInputs,f1Site,f1Filter,parseSource,getSlot,keyMask,padMask,readSource;
-    uint32_t curlRow;
+    uint32_t curlRow=UINT32_MAX,bedRow=UINT32_MAX;
+    struct Inputs {
+        uint32_t first=0,count=0;
+        uint16_t mask=0,armMask=0,gateMask=0;
+        uint8_t loader=0,excavator=0,hauler=0;
+        uint8_t loaderScope=0,excavatorScope=0,haulerScope=0,curlAxis=0,armAxis=0;
+    } keys{};
+    bool sharedMesh=false;
     bool instruments,autoLevel,controls,loaderReader;
+    uint32_t siteTick=0;
+    Stock stock{};
+    blade::Terrain terrain;
     blade::Profile dozer;
     excavator::Profile excavator;
     hauler::Profile hauler;

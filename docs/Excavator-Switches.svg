@@ -1,0 +1,42 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='504' height='576' viewBox='0 0 504 576' font-family='DejaVu Sans Mono,monospace' font-weight='bold' text-anchor='middle'>
+<title>Excavator header with the tiltrotator fitted. Grade Hold Auto, manual lock On and Off.</title>
+<g transform='translate(0 0)'><rect width='504' height='184' rx='6' fill='#0c1421'/><g>
+<line x1='0' y1='96' x2='504' y2='96' stroke='#455566' stroke-width='3'/>
+<text x='126' y='28.88' fill='#a8b7c4' font-size='32'>DEPTH</text>
+<text x='378' y='28.88' fill='#a8b7c4' font-size='32'>TONNAGE</text>
+<line x1='252' y1='5' x2='252' y2='89' stroke='#455566' stroke-width='2'/>
+<text x='126' y='81.36' fill='#ecf0f4' font-size='54'>+0.27</text>
+<text x='378' y='81.36' fill='#73d7ff' font-size='54'>5.28 t</text>
+<text x='188' y='131.24' fill='#ecf0f4' font-size='36'>Depth Perception</text>
+<text x='436' y='132.6' fill='#48fa87' font-size='40'>On</text>
+<text x='188' y='172.24' fill='#ecf0f4' font-size='36'>Lock Tilt &amp; Turn</text>
+<text x='436' y='173.6' fill='#ffdf34' font-size='40'>Auto</text>
+<line x1='14' y1='182' x2='490' y2='182' stroke='#455566' stroke-width='2'/>
+</g></g>
+<g transform='translate(0 196)'><rect width='504' height='184' rx='6' fill='#0c1421'/><g>
+<line x1='0' y1='96' x2='504' y2='96' stroke='#455566' stroke-width='3'/>
+<text x='126' y='28.88' fill='#a8b7c4' font-size='32'>DEPTH</text>
+<text x='378' y='28.88' fill='#a8b7c4' font-size='32'>TONNAGE</text>
+<line x1='252' y1='5' x2='252' y2='89' stroke='#455566' stroke-width='2'/>
+<text x='126' y='81.36' fill='#ecf0f4' font-size='54'>+0.27</text>
+<text x='378' y='81.36' fill='#73d7ff' font-size='54'>5.28 t</text>
+<text x='188' y='131.24' fill='#ecf0f4' font-size='36'>Depth Perception</text>
+<text x='436' y='132.6' fill='#ff5143' font-size='40'>Off</text>
+<text x='188' y='172.24' fill='#ecf0f4' font-size='36'>Lock Tilt &amp; Turn</text>
+<text x='436' y='173.6' fill='#48fa87' font-size='40'>On</text>
+<line x1='14' y1='182' x2='490' y2='182' stroke='#455566' stroke-width='2'/>
+</g></g>
+<g transform='translate(0 392)'><rect width='504' height='184' rx='6' fill='#0c1421'/><g>
+<line x1='0' y1='96' x2='504' y2='96' stroke='#455566' stroke-width='3'/>
+<text x='126' y='28.88' fill='#a8b7c4' font-size='32'>DEPTH</text>
+<text x='378' y='28.88' fill='#a8b7c4' font-size='32'>TONNAGE</text>
+<line x1='252' y1='5' x2='252' y2='89' stroke='#455566' stroke-width='2'/>
+<text x='126' y='81.36' fill='#ecf0f4' font-size='54'>+0.27</text>
+<text x='378' y='81.36' fill='#73d7ff' font-size='54'>5.28 t</text>
+<text x='188' y='131.24' fill='#ecf0f4' font-size='36'>Depth Perception</text>
+<text x='436' y='132.6' fill='#48fa87' font-size='40'>On</text>
+<text x='188' y='172.24' fill='#ecf0f4' font-size='36'>Lock Tilt &amp; Turn</text>
+<text x='436' y='173.6' fill='#ff5143' font-size='40'>Off</text>
+<line x1='14' y1='182' x2='490' y2='182' stroke='#455566' stroke-width='2'/>
+</g></g>
+</svg>

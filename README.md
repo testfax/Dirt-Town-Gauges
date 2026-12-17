@@ -1,8 +1,35 @@
-# DirtTownGauges 2.8.1
+# DirtTownGauges 1.0.0
 
-**[Extract into mods](downloads/DirtTownGauges-2.8.1-ExtractToMods.zip?raw=1)** · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.8.1)
+[Extract into mods](downloads/DirtTownGauges-1.0.0-ExtractToMods.zip?raw=1) · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install)
 
-DirtTownGauges adds in-cab instruments to the [articulated hauler](#articulated-hauler), [wheel loader](#wheel-loader), [excavator](#stock-excavator) and [crawler dozer](#stock-crawler-dozer).
+This package renumbers the 2.9.3 build as 1.0.0. It includes the hauler volume fix and per-machine switch settings. If you have a 2.x build installed, close the game and replace the existing mod files to switch to this version.
+
+## Returning to the cab
+
+During the current job, each machine remembers its own Gauges settings when you get out or switch vehicles. Two deliveries of the same model can have different settings. Starting a new job or restarting the game clears this memory.
+
+| Machine | Settings restored on entry |
+| --- | --- |
+| Excavator | Depth Perception and the manual Lock Tilt & Turn setting for the same tiltrotator |
+| Large wheel loader | Bucket Auto Level or Angle Hold and its saved angle for the same tool |
+| Articulated hauler | Auto Dump and the selected tonnes per second, even if the switch is off |
+
+Dozer instruments are readouts with no Gauges switches. The game manages its own Grade Hold setting. Leaving the seat ends any in-progress reset or dump. Gauges checks the current seat once per tick and looks up preferences on seat changes.
+
+## Stock vehicles and game updates
+
+Gauges uses the built-in item catalog and the same class rule Dirt Town uses in its machine diagnostics. All four supported machines keep their gauges across purchases. For example, a delivery named `dozer_2` belongs to class `dozer`. A name such as `dozer_custom_2` belongs to a different class. Only the final underscore and decimal digits are removed. Custom attachments on a supported machine still use their own live geometry and payload.
+
+| Vehicle | Stock ID | Example delivery |
+| --- | --- | --- |
+| Large wheel loader | `large_loader` | `large_loader_2` |
+| Excavator | `excavator` | `excavator_3` |
+| Crawler dozer | `dozer` | `dozer_2` |
+| Articulated hauler | `hauler` | `hauler_22` |
+
+At startup the DLL locates the catalog, vehicle methods, gauge data, attachment geometry, controls and hydraulic functions in the loaded game. It checks the native vehicle type before using instance data. The model loader checks the rig when it loads. Switches follow the live control IDs when the registry initializes or the controls menu rebuilds. Normal drawing and input polling use cached results. The mod works independently of Money Matters.
+
+A changed wheel loader method can leave the other three machines working. A conflicting hoist layout disables Auto Dump while retaining verified hauler readings. Changes to shared game structures, the class format, identifiers, model parts, compiler output or the Mod Loader API can still require an update. Check `mods/modloader.log` for `Stock item IDs`, `Startup layout` and the readiness lines for each machine. A successful scan does not confirm in-game cab placement or motion.
 
 ## Articulated hauler
 
@@ -29,7 +56,7 @@ Auto Dump starts off. The first target is **3.0 t/s**, adjustable from 0.5 to 99
 
 **Empty confirmation** normally takes 0.25 seconds below 0.5 kg. After discharge or at full lift, a stable remainder below 50 kg reads 0.0 t and can start the return after 0.5 seconds. Fresh material at or above 50 kg pauses lowering immediately. A continuous reload for 0.2 seconds resets the cycle. All times use the simulation clock.
 
-Leaving the seat, switching vehicles or losing local simulation authority disengages it. The selected rate lasts for the current game session. If a load sticks at full lift, switch off to handle it manually.
+Leaving the seat or losing local simulation authority stops the current cycle. On returning to an armed hauler with a raised bed, lower the bed to 10° or less before starting a new lift. Toggling Auto Dump off and on can deliberately start a fresh cycle above 10°. If a load sticks at full lift, switch off to handle it manually.
 
 ![Hauler instruments showing the green Auto Dump target and measured flow](docs/Auto-Dump.png)
 
@@ -43,11 +70,15 @@ Haul Log and Load Split sit on short roof brackets. Dump Body rests on a low bas
 | --- | --- |
 | Left dial | Absolute forward or reverse speed in km/h. The needle covers 0–80 km/h. The digital display continues above 80. |
 | Right dial | Signed front and rear chassis roll, two moving level indicators and a stability warning. |
-| Lower left | A side view with a moving dump bed and hydraulic lift. Bed angle in degrees, payload in tonnes, recorded material volume, estimated free volume to the rails in m³ and dumping rate in t/s. |
+| Lower left | A side view with a moving dump bed and hydraulic lift. Bed angle in degrees, payload in tonnes, loose and settled material volume, estimated free volume to the rails in m³ and dumping rate in t/s. |
 | Upper right | Left and right percentages of measured wheel loads, front axle versus both rear axles combined, and articulation angle. ARTIC LIMIT turns red at 85% of steering travel. |
 | Upper left | Kilometres driven, tonnes unloaded and average tonnes per hour for the current hauler. |
 
-**Reading the monitors.** The lower screen uses the game's payload and material volume separately. Material above the estimated level capacity can still add weight. Free volume stops at zero. The side and axle percentages reflect wheel forces including the vehicle's own weight. Bumps, braking and lifted wheels can move the split. Dashes indicate missing data or a value beyond the display range.
+**Volume and Remaining.** Volume adds loose grains to material already recorded in this bed. Remaining shows the estimated space up to the rails. A bed with a capacity of 9.5 m³ will show 6.5 m³ remaining after loading 3.0 m³. Heaping the load above the rails can add weight, and Remaining stays at zero. When the payload falls below 0.5 kg, the screen clears Volume and restores the full capacity on the next display update, even with the bed raised.
+
+The mod reads up to 16 counters for the selected bed without scanning individual grains. It refreshes material volume every 250 ms while loaded and checks immediately on refill. Payload comes from a separate weight reading. If a load has no measurable material volume, the two volume rows show dashes.
+
+**Reading the monitors.** The side and axle percentages reflect wheel forces including the vehicle's own weight. Bumps, braking and lifted wheels can move the split. Dashes indicate missing data or a value beyond the display range.
 
 **Haul log.** Totals are local to the session. Up to 16 recently driven haulers retain separate counters. Distance uses chassis movement while driving, excluding position jumps. Tonnage counts net payload lost with the bed tipped. A partial dump counts, as does material spilled while tipping. Re-entering a hauler keeps its totals. Time away from the controls is excluded from average output. No save file is changed.
 
@@ -74,9 +105,25 @@ The tonnage reading works with Depth Perception on or off. The claw checks the g
 
 ## Stock excavator
 
-Open **Controls → Excavator → Switches → Depth Perception** to assign a keyboard, controller or joystick button. The default is **Left Alt + P**. Press once to show a small pale-yellow ring on the ground below the active attachment. Press again to hide it. It starts off and resets when you leave the excavator.
+Open **Controls → Excavator → Switches** to bind a keyboard, controller or joystick button.
 
-![Offline preview of the cab readings, the pale-yellow ground ring and the Excavator switch](docs/Stock-Excavator.png)
+| Switch | Default | Action |
+| --- | --- | --- |
+| Depth Perception | Left Alt + P | Toggle the pale-yellow ring below the active attachment. |
+| Reset Tilt & Turn | Left Alt + R | Return the fitted tiltrotator to 0° on both axes with one press. |
+| Lock Tilt & Turn | Left Alt + T | Hold the current tilt and turn. Press again to restore manual control. |
+
+The cab shows larger depth and tonnage readings. **Depth Perception** and **Lock Tilt & Turn** have separate full-width rows. The second row appears only with a fitted tiltrotator. The rows use the upper part of the digging diagram area. **On** is green and **Off** is red. Depth Perception stays on while the ring hides during digging.
+
+**Yellow Auto** means Grade Hold is active. Both tilt and turn commands pass directly through to the game, including combined movements. Grade Hold interrupts any reset. The two tiltrotator switches wait until Grade Hold is off and the previous lock setting returns. A reset interrupted by Grade Hold needs a fresh press.
+
+![Offline header preview of yellow Auto, green On and red Off](docs/Excavator-Switches.svg)
+
+You can set the bindings before fitting a tiltrotator. The controls and F1 assignments become available when you control a fitted excavator and have local simulation authority. With Grade Hold off, Lock blocks manual tilt and turn only. **Reset works while locked** and leaves the lock on at zero. When unlocked, moving either control past 10% cancels a reset. A stalled reset times out after 30 seconds. Removing or replacing the tiltrotator clears the manual lock.
+
+For a quick check, turn the tiltrotator to one side, engage the lock and move both axes. Check the green **On**, stationary axes and independent bucket curl. Press Reset once, wait for the return to zero and check the lock is still on. Release it, check the red **Off** and test manual input. The log entry `Excavator tiltrotator ready` confirms the motor hook was installed.
+
+### Cab readings and ground ring
 
 - **Depth** keeps the original signed reading on the left half of the top row. **Tonnage** on the right shows the carried payload in metric tonnes, rounded to 0.01 t. A payload of 1,216 kg displays as 1.22 t. An empty tool reads 0.00 t. A detached tool or unavailable measurement shows dashes.
 - **To Grade** and the digging diagram stay in place.
@@ -160,7 +207,7 @@ Press **Alt+K** at the angle you want to save. The orange line stays there. The 
 
 **Green** means the hydraulics are returning to the orange line or holding the saved angle. For example, releasing at −35° after a shallow dump leaves the label yellow. After dumping to −55°, it turns green when the automatic return starts. If hydraulic power is unavailable, it stays yellow until the controller can take over.
 
-Only turning off Angle Hold or enabling Bucket Auto Level switches it off. Leaving the loader or losing control pauses assistance. Resuming control or changing tools captures a fresh angle. Both switches use the cab dial without a notification at the top of the screen.
+Only turning off Angle Hold or enabling Bucket Auto Level switches it off. Leaving the loader or losing control pauses assistance. Returning with the same tool restores the saved angle. A replacement tool gets a fresh angle. Both switches use the cab dial without a notification at the top of the screen.
 
 ## Install
 
@@ -170,14 +217,14 @@ Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTown
 
 Choose one installation method for the `mods` folder beside `dirttown.exe`.
 
-- **Extract** `DirtTownGauges-2.8.1-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Extract** `DirtTownGauges-1.0.0-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
 - **Leave zipped** by placing `DirtTownGauges.zip` directly in `mods`. An extracted folder takes priority over a ZIP.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.8.1` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v1.0.0` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
 For the stock dozer, look for `Stock dozer instruments ready` on startup, `Stock dozer shelf fitted` when its model loads and `Stock dozer gauges submitted` on the first successful draw. The last line identifies which mount was used. It confirms the draw request. In the cab, check that all three instruments sit clear of the grade screen.
 
-The stock dozer gauges use a separate mount from the loader. In the dozer mesh, X points forward, Y points left and Z points up. The two meters sit 248 mm to either side of the grade screen’s center, 55 mm higher and 45 mm closer to the driver. Both main displays sit 22 mm lower than in 2.5.0 for clearance under the shelf. The light bar is centered directly under Loaded Blade. The backup mount uses the same orientation. Only the stock `dozer` receives readings.
+The stock dozer gauges use a separate mount from the loader. In the dozer mesh, X points forward, Y points left and Z points up. The two meters sit 248 mm to either side of the grade screen’s center, 55 mm higher and 45 mm closer to the driver. Both main displays sit 22 mm lower than in 2.5.0 for clearance under the shelf. The light bar is centered directly under Loaded Blade. The backup mount uses the same orientation. The type, class and fitted shelf must all match the stock D5.
 
 With the grade screen mount, the log reports the center in model coordinates and the alignment of the faces. Values near 1 for `Facing seat` and `upright` indicate that the displays face the operator and stand upright. The offline tests check this alignment across 648 combinations of heading, slope and display tilt.
 
@@ -190,10 +237,12 @@ Use Python 3.9 or later, Zig 0.17.1 and the [Mod Loader 4.0.0 SDK](https://githu
 ```sh
 python build.py --sdk sdk
 python build.py --test
-python build.py --game path/to/dirttown.exe
+python build.py --probe path/to/dirttown.exe
 ```
 
-The offline tests include 48 simulated dump-and-close cycles, 20 delayed returns, 70 override checks, rate changes during discharge, empty sensor interruptions, ownership changes, hauler sampling, load splits, partial unloading, vehicle changes, mock DIGM mounts and the full bed animation. They also exercise switch registration, rebinding, the cab display and ring placement. The additional callback test simulates terrain, the game API, moving jaws, multiple held rocks, duplicate and stale grip records, release, the breaker and custom tools. Run it on a Linux host from the source root.
+Use `--probe` for a new executable. It reports each supported feature without launching or changing the game and returns a nonzero status for incomplete discovery. Use `--game` for the full regression suite with the two baseline 0.2.0 builds `3c3449b46d64` and `25c710534b58`. These tests include fixture-specific assertions. They change private memory copies to simulate moved sensor fields, reordered virtual methods, different control counts, conflicting fields and missing vehicle entries. Both options accept repeated paths.
+
+The offline tests include independent preferences for 64 loaders, vehicle swaps, Grade Hold interruptions, simultaneous tilt and turn, raised-bed re-entry, 144 combined tilt and turn resets, lock and unlock, attachment and authority changes, both switch indicators, 48 simulated dump-and-close cycles, 20 delayed returns, 70 override checks, rate changes during discharge, empty sensor interruptions, ownership changes, hauler sampling, load splits, partial unloading, vehicle changes, mock DIGM mounts and the full bed animation. They also exercise switch registration, rebinding, the cab display and ring placement. The additional callback test simulates terrain, the game API, moving jaws, multiple held rocks, duplicate and stale grip records, release, the breaker and custom tools. Run it on a Linux host from the source root.
 
 ```sh
 c++ -std=c++17 -O2 -Isrc tests/excavator_runtime.cpp -o /tmp/dtg-excavator-test

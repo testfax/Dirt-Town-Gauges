@@ -3,9 +3,13 @@
 
 namespace bucket::controls {
 // Native registration is enabled only on the validated registry and binding ABI.
-constexpr uint8_t loaderContext=3, loaderScope=6, excavatorContext=5, excavatorScope=9;
-constexpr uint8_t haulerContext=2,haulerScope=7;
-constexpr uint16_t haulerMask=1u<<2; // hauler, not trucks or hooklifts sharing context 2
+// These are logical roles. The current build supplies the input contexts,
+// section scopes and machine bits independently of these role IDs.
+constexpr uint8_t loaderContext=3,excavatorContext=5,haulerContext=2;
+inline uint8_t inputContext(uint8_t role){
+    return role==haulerContext?layout.keys.hauler:
+           role==excavatorContext?layout.keys.excavator:layout.keys.loader;
+}
 struct SwitchSpec {
     const char *id,*title,*hint,*key,*fallback;
     uint16_t scancode;
@@ -29,6 +33,17 @@ inline constexpr SwitchSpec depthSpec{
     depthId,"Depth Perception",
     "Toggle the ground ring below the active attachment. It hides while digging and returns when lifted.",
     "Left Alt + P","depth perception",19,excavatorContext};
+inline constexpr char resetId[]="excavator.reset_tilt_turn";
+inline constexpr char lockId[]="excavator.lock_tilt_turn";
+inline constexpr SwitchSpec resetSpec{
+    resetId,"Reset Tilt & Turn",
+    "Return both axes to zero, even when locked. Turn Grade Hold off first.",
+    "Left Alt + R","reset tilt turn",21,excavatorContext};
+inline constexpr SwitchSpec lockSpec{
+    lockId,"Lock Tilt & Turn",
+    "Hold both axes. Press again to release. Grade Hold temporarily takes control of both in Auto.",
+    "Left Alt + T","lock tilt turn",23,excavatorContext};
+inline bool rotatorId(const char* id){return id==resetId || id==lockId;}
 inline constexpr char levelId[]="loader.bucket_auto_level";
 inline constexpr char holdId[]="loader.bucket_angle_hold";
 inline constexpr SwitchSpec levelSpec{
@@ -56,14 +71,16 @@ struct Control {
 // format by registry index. Use the exact ID storage we registered, so
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
-    return (((row.id==levelId || row.id==holdId) && row.scope==loaderScope) ||
-            (row.id==depthId && row.scope==excavatorScope) ||
+    return (((row.id==levelId || row.id==holdId) && row.scope==layout.keys.loaderScope) ||
+            (row.id==depthId && row.scope==layout.keys.excavatorScope) ||
+            (rotatorId(row.id) && row.scope==layout.keys.excavatorScope &&
+             row.machines && row.machines==layout.excavator.rot.mask) ||
             ((row.id==autoDumpId || row.id==fasterId || row.id==slowerId) &&
-             row.scope==haulerScope && row.machines==haulerMask)) &&
+             row.scope==layout.keys.haulerScope && row.machines==layout.keys.mask)) &&
            row.kind==0 && row.owner==-1;
 }
 struct Text {const char* str;size_t size;char local[16];};
-// Default-key strings are read by the game after its 104 built-in rows.
+// Default-key strings are read by the game after its built-in rows.
 // The registry stores non-owning pointers. Keep all backing storage alive.
 struct Definition { uint8_t unused[0x88]; Vector<Text> keys,pad,stick; uint8_t tail[8]; };
 struct Registry {Vector<Control> rows;uint8_t unused[0x68];Vector<Definition*> definitions;};
@@ -116,6 +133,28 @@ inline DeviceSet factoryBinding(const SwitchSpec& spec=levelSpec){
     primary.type=1;primary.code=spec.scancode;primary.modifier=1;primary.modifierCode=226;
     return value;
 }
+inline int locate(const Vector<Control>& rows,size_t n,const char* id){
+    int found=-1;
+    for(size_t i=0;i<n;++i){
+        auto text=rows.first[i].id;
+        if(!text || strcmp(text,id))continue;
+        if(found>=0)return -2; // ambiguous ID
+        found=int(i);
+    }
+    return found;
+}
+inline int axis(const Registry* reg,bool bed){
+    if(!reg)return -1;
+    const auto& r=reg->rows;
+    const auto n=((uintptr_t)r.end-(uintptr_t)r.first)/sizeof(Control);
+    if(!n || n>=8192 || !check(r,n))return -1;
+    int i=locate(r,n,bed?"machines.lift":"loader.curl");
+    if(i<0)return -1;
+    const auto& a=r.first[i];
+    const auto& k=layout.keys;
+    return a.kind==2 && a.scope==(bed?k.haulerScope:k.loaderScope) &&
+        a.axis==(bed?k.armAxis:k.curlAxis) && (!bed || a.machines==k.armMask)?i:-1;
+}
 struct Switch {
     const SwitchSpec* spec=&levelSpec;
     Text key{};
@@ -131,28 +170,22 @@ struct Switch {
         auto &rows=reg->rows;
         auto &defs=reg->definitions;
         const size_t n=((uintptr_t)rows.end-(uintptr_t)rows.first)/sizeof(Control);
-        if(n<104 || n>=8192 || !check(rows,n) || !check(defs,n))return -1;
-        auto& lift=rows.first[16];
-        auto& lock=rows.first[37];
-        if(!lift.id || !lock.id || !lock.section || strcmp(lift.id,"loader.lift") ||
-           lift.scope!=loaderScope || strcmp(lock.id,"machines.implement_lock") ||
-           lock.kind!=0 || strcmp(lock.section,"SWITCHES"))return -1;
-        auto& horn=rows.first[35];
-        const bool haul=spec->context==haulerContext;
-        const auto& arm=rows.first[14];
-        const auto& gate=rows.first[39];
-        if(haul && (!arm.id || strcmp(arm.id,"machines.lift") || arm.scope!=haulerScope ||
-           arm.kind!=2 || arm.axis!=4 || arm.machines!=0x14 || !gate.id ||
-           strcmp(gate.id,"machines.tailgate_lock") || gate.scope!=haulerScope ||
-           gate.kind || gate.machines!=0x10 || !gate.section || strcmp(gate.section,"SWITCHES")))return -1;
-        const bool excavator=spec->context==excavatorContext;
-        if(excavator && (!horn.id || strcmp(horn.id,"excavator.horn") ||
-           horn.scope!=excavatorScope || horn.kind || !horn.section ||
-           strcmp(horn.section,"SWITCHES")))return -1;
-        for(size_t i=104;i<n;i++){
-            if(rows.first[i].id && !strcmp(rows.first[i].id,spec->id))
-                return defs.first[i]==&definition?int(i):-1;
-        }
+        if(!n || n>=8192 || !check(rows,n) || !check(defs,n))return -1;
+        const bool haul=spec->context==haulerContext,excavator=spec->context==excavatorContext;
+        const auto& k=layout.keys;
+        const int i=locate(rows,n,haul?"machines.lift":excavator?"excavator.horn":"loader.lift");
+        const int j=excavator?i:locate(rows,n,haul?"machines.tailgate_lock":"machines.implement_lock");
+        if(i<0 || j<0 || !inputContext(spec->context))return -1;
+        const auto& anchor=rows.first[i];
+        const auto& section=rows.first[j];
+        auto scope=haul?k.haulerScope:excavator?k.excavatorScope:k.loaderScope;
+        if(anchor.scope!=scope || !section.section || section.kind ||
+           strcmp(section.section,"SWITCHES"))return -1;
+        if(haul && (anchor.kind!=2 || anchor.axis!=k.armAxis || anchor.machines!=k.armMask ||
+           section.scope!=scope || section.machines!=k.gateMask || !k.mask))return -1;
+        if(rotatorId(spec->id) && !layout.excavator.rot.mask)return -1;
+        auto existing=locate(rows,n,spec->id);
+        if(existing!=-1)return existing>=0 && defs.first[existing]==&definition?existing:-1;
         if(loaded && (!check(loaded->current,n) || !check(loaded->defaults,n) ||
                       !check(loaded->overrides,n)))return -1;
         auto* rowBuffer=reserve(rows,n,alloc);
@@ -173,9 +206,9 @@ struct Switch {
         // A custom button has kind 0. Leave the stock action/axis dispatch
         // flags clear. The mod reads only this row by index.
         Control row{};
-        row.id=spec->id;row.scope=haul?arm.scope:excavator?horn.scope:lift.scope;
-        row.machines=haul?haulerMask:0;row.title=spec->title;row.hint=spec->hint;
-        row.section=haul?gate.section:excavator?horn.section:lock.section;row.owner=-1;
+        row.id=spec->id;row.scope=scope;
+        row.machines=haul?k.mask:rotatorId(spec->id)?layout.excavator.rot.mask:0;row.title=spec->title;row.hint=spec->hint;
+        row.section=section.section;row.owner=-1;
         if(loaded){
             DeviceSet binding=factoryBinding(*spec);
             auto* beforeActive=append(loaded->current,active,n,binding);
@@ -209,7 +242,7 @@ struct PollState {
     uint32_t mask[17]{};
     bool prepared[3]{};
     bool valid(unsigned index,uint8_t required=loaderContext)const{
-        if(context!=required || !bindings || !input)return false;
+        if(!context || context!=inputContext(required) || !bindings || !input)return false;
         const auto& current=bindings->current;
         const auto n=(uintptr_t)current.end-(uintptr_t)current.first;
         return current.first && !(n%sizeof(DeviceSet)) && index<n/sizeof(DeviceSet) &&
@@ -232,7 +265,7 @@ struct PollState {
         return ((Resolve)(game+layout.readSource))(&source,input,0,0,mask,0);
     }
     bool held(int index,uint8_t required=loaderContext){
-        if(index<104 || !valid(unsigned(index),required))return false;
+        if(index<0 || !valid(unsigned(index),required))return false;
         for(uint8_t device=0;device<3;device++){
             auto* s=slot(unsigned(index),device);
             if(s && (value(s->primary,device)>=.5f || value(s->alternate,device)>=.5f))return true;
@@ -240,9 +273,9 @@ struct PollState {
         return false;
     }
     BucketInput bucketInput(){return axisInput(layout.curlRow,loaderContext);}
-    BucketInput bedInput(){return axisInput(14,haulerContext);} // verified machines.lift
+    BucketInput bedInput(){return axisInput(layout.bedRow,haulerContext);} // verified machines.lift
     BucketInput axisInput(unsigned row,uint8_t required){
-        if(!row || !valid(row,required))return BucketInput::Unknown;
+        if(row==UINT32_MAX || !valid(row,required))return BucketInput::Unknown;
         for(uint8_t device=0;device<3;device++){
             auto* s=slot(row,device);
             if(!s)continue;

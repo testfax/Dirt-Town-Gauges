@@ -10,8 +10,11 @@ template<typename T> inline T read(uintptr_t p) {
     return result;
 }
 struct Reading { float degrees; Tool tool; };
+inline bool stockMachine(uintptr_t game,uintptr_t m,uint32_t table,Equipment type){
+    return table && m && read<uintptr_t>(m)==game+table && layout.stock.matches(m,type);
+}
 inline bool wheel(uintptr_t game,uintptr_t m){
-    return layout.wheelLoader && m && read<uintptr_t>(m)==game+layout.wheelLoader;
+    return stockMachine(game,m,layout.wheelLoader,Equipment::Loader);
 }
 inline bool sample(uintptr_t game,uintptr_t m,Reading& out) {
     if(!wheel(game,m))return false;

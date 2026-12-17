@@ -107,13 +107,17 @@ inline void payload(Item* items,float kg){
 }
 inline bool display(uintptr_t game,uintptr_t machine,const LiveMesh* mesh,ItemList* list,
                     size_t prior,const Selection& selected){
-    if(!mesh||!list||!list->first||!wheel(game,machine))return false;
+    if(!mesh||!list||!list->first||!machine||!layout.wheelLoader||read<uintptr_t>(machine)!=game+layout.wheelLoader)return false;
     unsigned start;
     if(!panelRange(*mesh,start))return false;
     size_t count=(uintptr_t(list->end)-uintptr_t(list->first))/sizeof(Item);
     if(count>10000000 || prior>count || count-prior<Count || list->end>list->limit)return false;
     Item* items=list->end-Count;
     for(unsigned j=0;j<Count;j++)if(items[j].range!=start+j)return false;
+    if(!layout.stock.matches(machine,Equipment::Loader)){
+        list->end=items;
+        return false;
+    }
     Reading r={};
     bool valid=sample(game,machine,r);
     Mode mode=selected.forMachine(machine);

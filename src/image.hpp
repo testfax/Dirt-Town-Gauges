@@ -25,12 +25,21 @@ struct Unique {
 struct Pattern {
     uint8_t value[64]{},mask[64]{};
     uint32_t n=0,mark=0;
+    uint8_t capture[10]{},fields=0;
     static constexpr int hex(char c){
         return c>='0' && c<='9'?c-'0':c>='a' && c<='f'?c-'a'+10:-1;
     }
     constexpr Pattern(const char* s){
         while(*s){
             if(*s=='|'){mark=n;++s;continue;}
+            if(*s=='@' || *s=='#'){
+                const bool byte=*s++=='#';
+                if(fields==sizeof capture){n=0;return;}
+                capture[fields++]=uint8_t(n | (byte?0x80:0));
+                n+=byte?1:4;
+                if(n>sizeof value){n=0;return;}
+                continue;
+            }
             if(!s[1] || n>=sizeof value){n=0;return;}
             if(s[0]!='.' || s[1]!='.'){
                 int a=hex(s[0]),b=hex(s[1]);
