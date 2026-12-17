@@ -105,7 +105,7 @@ def build(zig, sdk):
     # Also support updating an extracted folder, which wins over any ZIP.
     version = next(line.split('"')[1] for line in files["mod.toml"].decode().splitlines()
                    if line.startswith("version = "))
-    direct = OUTPUT / f"DirtTownGauges-{version}-ExtractToMods.zip"
+    direct = OUTPUT / f"DirtTownGauges_{version}.zip"
     with zipfile.ZipFile(direct, "w") as out:
         for key in ("DirtTownGauges.dll", "mod.toml"):
             info = zipfile.ZipInfo("DirtTownGauges/" + key, (2026, 12, 16, 0, 0, 0))
