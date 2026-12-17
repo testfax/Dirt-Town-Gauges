@@ -15,7 +15,7 @@ template<class T> Span span(std::vector<T>& v){
     return {begin,end,end};
 }
 struct Scene {
-    Profile p{1,2,3,0x4f58,0x31d8,true,true,true,true};
+    Profile p{1,2,3,0x4f58,0x31d8,0x588,true,true,true,true};
     alignas(8) uint8_t tracks[2*0x78]{};
     void traction(unsigned side,float command,float limit,float force){
         assert(side<2);
@@ -277,7 +277,6 @@ inline void panels(){
     for(const char* p:{"mods/a/d5.mesh","data/official/d5.mesh","Workshop/content/d5.mesh","d11.mesh",
                        "C:\\Dirt Town\\MODS\\.cache\\machines\\D5.mesh","data/bulldozer_D11.mesh"})
         assert(!stockPath({p,strlen(p)}));
-    assert(stockName({"dozer",5}) && !stockName({"dozer_x",7}) && !stockName({"bulldozer_d11",13}));
     Pose anchor=gradeMount();
     Header h={0x4d474944,4,7,2,6,6};
     const Part parts[]={
@@ -344,6 +343,53 @@ inline void panels(){
     uint8_t raw[44*(2+slots)]{};
     for(unsigned j=2;j<slots+2;j++)put(uintptr_t(raw),44*j,7u);
     LiveMesh mesh{part,part+8,part+8,raw,raw+sizeof raw,raw+sizeof raw};
+    {
+        Profile p{};p.table=0x920;p.mesh=0x78;
+        constexpr uintptr_t game=0x140000000ULL;
+        uint8_t object[0x100]{};
+        auto m=uintptr_t(object);
+        put(m,0,game+p.table);
+        put(m,p.mesh,&mesh);
+        for(auto name:{"dozer","dozer_2","dozer_02","dozer_190"}){
+            put(m,layout.stock.classSource,Path{name,strlen(name)});
+            assert(dozerType(game,m,p) && stockDozer(game,m,p));
+        }
+        for(auto name:{"dozer_","dozer_custom","dozer_x_2","dozer_2x","dozer_2_3","dozer2","d11",""}){
+            put(m,layout.stock.classSource,Path{name,strlen(name)});
+            assert(!stockDozer(game,m,p));
+        }
+        put(m,layout.stock.classSource,Path{"dozer",5});
+        part[7].name="wrong_shelf";
+        assert(!stockDozer(game,m,p));
+        part[7].name=tag;
+        put(m,0,game+p.table+8);
+        assert(!stockDozer(game,m,p));
+        put(m,0,game+p.table);
+        put(m,p.mesh,uintptr_t(0));
+        assert(!stockDozer(game,m,p));
+        Scene delivered;
+        assert(layout.stock.classSource);
+        put(delivered.m,0,game+delivered.p.table);
+        put(delivered.m,delivered.p.mesh,&mesh);
+        put(delivered.m,layout.stock.classSource,Path{"dozer_2",7});
+        put(delivered.m,0x13b0,1.f);put(delivered.m,0x13b4,1.f);put(delivered.m,0x6ac,.7f);
+        for(int i=0;i<100;i++)delivered.add({0,0,.1f});
+        delivered.index();
+        Sampler meter;
+        assert(stockDozer(game,delivered.m,delivered.p));
+        meter.update(delivered.w,delivered.m,delivered.p,0,[](){return false;});
+        auto v=meter.value;
+        assert(v.engine==58 && v.hundredths==10 && v.slip==30);
+        unsigned start=0;
+        assert(panel(mesh,start) && start==2);
+        Item items[slots]{};
+        for(unsigned i=0;i<slots;i++)items[i].range=uint16_t(start+i);
+        ItemList list{items,items+slots,items+slots};
+        assert(presentPanel(start,&list,0,face(v),nullptr,layout.stock.matches(delivered.m,Equipment::Dozer)));
+        assert(items[0].range==start && items[3].range==start+digit+8 &&
+               items[6].range==start+digit+1 && items[firstLight].range==start+lamp);
+        puts("PASS. Stock dozers with numeric delivery suffixes keep all gauges. Untagged meshes and other vehicle types excluded.");
+    }
     auto present=[](const LiveMesh* m,ItemList* l,size_t prior,Result reading,const Pose* pose=nullptr,bool show=true){
         unsigned start;
         return m && panel(*m,start) && presentPanel(start,l,prior,face(reading),pose,show);

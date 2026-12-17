@@ -8,6 +8,8 @@ void *originalHoist=nullptr,*originalPost=nullptr;
 bool ready=false;
 SRWLOCK guard=SRWLOCK_INIT;
 hauler::Controller control{};
+struct Options {hauler::Rate rate{};bool enabled=false;};
+SeatMemory<Options> settings{};
 uintptr_t owner=0;
 bool boundMoving=false;
 void setMoving(bool moving){
@@ -36,15 +38,25 @@ void clear(){
 void tick(uintptr_t site,uintptr_t machine){
     if(!ready)return;
     bool toggle=actions[3].pressed(),up=actions[4].pressed(),down=actions[5].pressed();
-    if(!selected() && !toggle && !up && !down)return;
-    if(!machine){clear();return;}
+    unsigned body=machine?read<unsigned>(machine+layout.hauler.f.body):0;
+    auto& saved=settings.value;
+    // A manual override in the physics callback turns off this cab's switch.
+    if(settings.machine && !selected())saved.enabled=false;
+    bool entered=settings.visit(site,machine,body);
+    if(entered)clear();
+    if(!machine || (!saved.enabled && !toggle && !up && !down))return;
     int player=0;
     if(ml->Session(&player) && (player<0 || ml->Simulator(site,machine)!=player)){
-        clear();return;
+        settings.leave();clear();return;
     }
-    hauler::Driver seat{site,machine,read<unsigned>(machine+0x1168),read<unsigned>(site+0x16d44)};
+    hauler::Driver seat{site,machine,body,read<unsigned>(site+layout.hauler.f.time)};
     AcquireSRWLockExclusive(&guard);
+    if(!control.enabled()){
+        control.rate=saved.rate;
+        if(entered && saved.enabled){control.reset(seat);control.waitForLow=true;}
+    }
     control.controls(seat,toggle,up,down);
+    saved={control.rate,control.enabled()};
     publishOwner();
     ReleaseSRWLockExclusive(&guard);
 }
@@ -62,12 +74,13 @@ void hoist(uintptr_t m,float manual,float gain,float dt){
     float axis=manual;
     if(m && selected()==m){
         __try {
-            auto input=hauler::readInput(m,manual,gain,dt);
+            auto valid=stockMachine(game,m,layout.hauler.table,Equipment::Hauler);
+            auto input=valid?hauler::readInput(m,manual,gain,dt):hauler::Input{};
             input.boundMoving=__atomic_load_n(&boundMoving,__ATOMIC_ACQUIRE);
-            auto body=read<unsigned>(m+0x1168);
+            auto body=valid?read<unsigned>(m+layout.hauler.f.body):0;
             AcquireSRWLockExclusive(&guard);
             if(control.driver.machine==m){
-                if(control.driver.body==body)axis=control.drive(input);
+                if(valid && control.driver.body==body)axis=control.drive(input);
                 else control.reset();
                 if(!control.enabled())publishOwner();
             }
@@ -88,11 +101,12 @@ void post(uintptr_t m,uintptr_t physics){
         ReleaseSRWLockExclusive(&guard);
         if(wake){
             __try {
-                if(read<unsigned>(m+0x1168)==body && selected()==m){
+                if(stockMachine(game,m,layout.hauler.table,Equipment::Hauler) &&
+                   read<unsigned>(m+layout.hauler.f.body)==body && selected()==m){
                     auto activate=(ActivateBody)(game+layout.hauler.wake);
                     activate(physics,body,true);
-                    activate(physics,read<unsigned>(m+0x116c),true);
-                    activate(physics,read<unsigned>(m+0x1170),true);
+                    activate(physics,read<unsigned>(m+layout.hauler.f.body+4),true);
+                    activate(physics,read<unsigned>(m+layout.hauler.f.body+8),true);
                 }
             } __except(EXCEPTION_EXECUTE_HANDLER){clear();}
         }

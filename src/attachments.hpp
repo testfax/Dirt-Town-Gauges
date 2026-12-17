@@ -22,26 +22,26 @@ inline Attachment coupled(uintptr_t m,const Profile& p){
     if(!m || !p.tool)return {};
     auto t=read<uintptr_t>(m+p.tool);
     if(t<0x10000 || t>0x7fffffffe000ULL || (t&3))return {};
-    auto g=p.toolSpec?read<uintptr_t>(t+0xff0):0;
+    auto g=p.toolSpec?read<uintptr_t>(t+layout.excavator.f.spec):0;
     if(g && (g<0x10000 || g>0x7fffffffe000ULL || (g&3)))return {};
     if(g){
-        if(read<uint8_t>(g+0x1200))return {t,g,Kind::Claw};
-        if(read<uint8_t>(g+0xab8))return {t,g,Kind::Breaker};
-        float width=read<float>(g+0x1300),back=read<float>(g+0x1308),lip=read<float>(g+0x130c);
+        if(read<uint8_t>(g+layout.excavator.f.claw))return {t,g,Kind::Claw};
+        if(read<uint8_t>(g+layout.excavator.f.hammer))return {t,g,Kind::Breaker};
+        float width=read<float>(g+layout.excavator.f.width),back=read<float>(g+layout.excavator.f.width+8),lip=read<float>(g+layout.excavator.f.width+12);
         if(width>0 && width<100 && fabsf(back)<100 && fabsf(lip)<100 && back!=lip)
             return {t,g,Kind::Bucket};
     }
-    return {t,g,bucketName(read<blade::Path>(t+8))?Kind::Bucket:Kind::Other};
+    return {t,g,bucketName(itemClass(read<blade::Path>(t+layout.stock.classSource)))?Kind::Bucket:Kind::Other};
 }
 // Read only the game's live grip joints. The rotor identifies the holder.
 // The map uses 1-based indices, with generation bits in the full body ID.
 // Never populate the game's map or search all rocks on a cache miss.
 inline double heldKg(uintptr_t site,uintptr_t tool){
-    if(!site || !read<uintptr_t>(tool+0x13f8))return -1;
-    const auto rotor=read<uint32_t>(tool+0x125c);
-    const auto world=read<uintptr_t>(site+0x4a48);
+    if(!site || !read<uintptr_t>(tool+layout.excavator.f.grip))return -1;
+    const auto rotor=read<uint32_t>(tool+layout.excavator.f.rotor);
+    const auto world=read<uintptr_t>(site+layout.excavator.f.world);
     if(rotor==0xffffffffu || world<0x10000 || world>0x7ffffffff000ULL || (world&7))return -1;
-    const auto joints=read<blade::Span>(world+0x1d0);
+    const auto joints=read<blade::Span>(world+layout.excavator.f.joints);
     unsigned n=0,used=0;
     if(!joints.size(0x30,4096,n))return -1;
     uint32_t caught[64];
@@ -56,8 +56,8 @@ inline double heldKg(uintptr_t site,uintptr_t tool){
         caught[used++]=id;
     }
     if(!used)return 0;
-    const auto rocks=read<blade::Span>(site+0x11590);
-    const auto map=read<uintptr_t>(site+0x115f0);
+    const auto rocks=read<blade::Span>(site+layout.excavator.f.rocks);
+    const auto map=read<uintptr_t>(site+layout.excavator.f.rockMap);
     if(map<0x10000 || map>0x7ffffffbffffULL || (map&3) || !rocks.size(0x480,65536,n))return -1;
     double kg=0;
     for(unsigned i=0;i<used;++i){
@@ -66,8 +66,8 @@ inline double heldKg(uintptr_t site,uintptr_t tool){
         const auto index=read<uint32_t>(map+4*slot);
         if(!index || index>n)return -1;
         const auto rock=rocks.first+(index-1)*0x480;
-        if(read<uint32_t>(rock)!=id || !read<uint8_t>(rock+0x1be))return -1;
-        const float mass=read<float>(rock+0x28);
+        if(read<uint32_t>(rock)!=id || !read<uint8_t>(rock+layout.excavator.f.active))return -1;
+        const float mass=read<float>(rock+layout.excavator.f.mass);
         if(!(mass>0 && mass<99995))return -1;
         kg+=mass;
     }
@@ -105,15 +105,15 @@ struct Tips {
         if(!spec)return false;
         unsigned n=0;
         if(active.kind==Kind::Breaker){
-            auto boxes=read<blade::Span>(spec+0xa60);
-            auto i=read<uint32_t>(spec+0xa90);
+            auto boxes=read<blade::Span>(spec+layout.excavator.f.boxes);
+            auto i=read<uint32_t>(spec+layout.excavator.f.chisel);
             return boxes.size(sizeof(ToolBox),256,n) && i<n &&
                 endPoint(read<ToolBox>(boxes.first+i*sizeof(ToolBox)),local[0]);
         }
         if(active.kind!=Kind::Claw)return false;
         for(unsigned i=0;i<2;++i){
-            const auto pivot=read<Vec>(spec+0x1220+i*16);
-            auto boxes=read<blade::Span>(spec+0x1298+i*24);
+            const auto pivot=read<Vec>(spec+layout.excavator.f.pivot+i*16);
+            auto boxes=read<blade::Span>(spec+layout.excavator.f.jaws+i*24);
             if(!pivot.valid() || !boxes.size(sizeof(ToolBox),256,n) || !n)return false;
             float farthest=-200;
             for(unsigned j=0;j<n;++j){
@@ -152,8 +152,8 @@ struct Tips {
     Position position(Position native)const{
         if(!ready)return native;
         Position a{},b{};
-        if(active.kind==Kind::Breaker)return project(0x1060,local[0],native,a)?a:native;
-        if(!project(0x12e0,local[0],native,a) || !project(0x1340,local[1],native,b))return native;
+        if(active.kind==Kind::Breaker)return project(layout.excavator.f.pose,local[0],native,a)?a:native;
+        if(!project(layout.excavator.f.jawPose,local[0],native,a) || !project(layout.excavator.f.jawPose+sizeof(Pose),local[1],native,b))return native;
         // Centre the mark between the moving jaws. The lower jaw governs clearance.
         return {(a.x+b.x)*.5,fmin(a.y,b.y),(a.z+b.z)*.5};
     }

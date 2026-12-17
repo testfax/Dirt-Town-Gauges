@@ -31,10 +31,10 @@ struct Input {
     }
 };
 inline Input readInput(uintptr_t m,float manual,float gain,float dt){
-    auto spec=read<uintptr_t>(m+0x1158),joints=read<uintptr_t>(m+0x1780);
+    auto spec=read<uintptr_t>(m+layout.hauler.f.spec),joints=read<uintptr_t>(m+layout.hauler.f.joints);
     if(!spec || !joints)return {};
-    return {read<float>(m+0x1394),read<float>(m+0x13ac),manual,gain,dt,
-            read<float>(spec+0x890)*rad,read<float>(spec+0x894),read<float>(joints+0x10)};
+    return {read<float>(m+layout.hauler.f.tip),read<float>(m+layout.hauler.f.kg),manual,gain,dt,
+            read<float>(spec+layout.hauler.f.maxTip)*rad,read<float>(spec+layout.hauler.f.rate),read<float>(joints+layout.hauler.f.target)};
 }
 enum class Phase { Armed, Metering, Closing };
 // Rounding to tenths of a tonne shows 0.0 below 50 kg. Use the same
@@ -47,7 +47,7 @@ struct Controller {
     Phase phase=Phase::Armed;
     float minimum=0,window=0,lost=0,flow=0,empty=0;
     float trace=0,reload=0,settled=0;
-    bool flowing=false,wake=false,launching=false;
+    bool flowing=false,wake=false,launching=false,waitForLow=false;
     bool enabled()const{return driver.machine!=0;}
     void reset(Driver next={}){
         auto target=rate;
@@ -78,6 +78,13 @@ struct Controller {
         wake=false;
         if(!enabled())return in.manual;
         if(!in.valid()){reset();return in.manual;}
+        // A driver returning to a raised bed gets the armed switch back,
+        // never an unsolicited continuation of the previous dump.
+        if(waitForLow){
+            if(in.tip>10*rad || in.manual< -neutralLimit || (in.boundMoving && in.manual<=neutralLimit))
+                return fabsf(in.manual)>neutralLimit?in.manual:0.f;
+            waitForLow=false;
+        }
         const bool moved=in.boundMoving || fabsf(in.manual)>neutralLimit;
         // The driver must be able to lift through 10 degrees. Only the
         // original continuous lift is allowed to finish before takeover.

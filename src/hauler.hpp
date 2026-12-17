@@ -32,15 +32,15 @@ struct Box {
         return volume*h/32;
     }
 };
-// Same record integration as the game's record_m3 diagnostic. Only the
-// controlled bed is accessed. No material database, grain or world walk.
+// Stored material matches the record_m3 diagnostic. It excludes grains
+// still in motion and grains that have yet to enter the bed record.
 inline float recorded(uintptr_t site,int index){
     unsigned n=0,k=0;
     if(index<0)return -1;
-    auto bins=read<blade::Span>(site+0x16000);
-    if(!bins.size(0x340,65536,n) || unsigned(index)>=n)return -1;
-    auto r=bins.first+unsigned(index)*0x340+0x108;
-    auto cells=read<blade::Span>(r+0x20),extra=read<blade::Span>(r+0x88);
+    auto bins=read<blade::Span>(site+layout.hauler.f.bins);
+    if(!bins.size(layout.hauler.f.stride,65536,n) || unsigned(index)>=n)return -1;
+    auto r=bins.first+size_t(index)*layout.hauler.f.stride+layout.hauler.f.record;
+    auto cells=read<blade::Span>(r+0x20),extra=read<blade::Span>(r+layout.hauler.f.extras);
     if(!cells.size(32,65536,n) || !extra.size(8,65536,k) || n+k>8192)return -1;
     float area=read<float>(r+16)*read<float>(r+20);
     if(n && !(area>0 && area<100))return -1;
@@ -50,8 +50,30 @@ inline float recorded(uintptr_t site,int index){
         height+=read<float>(a+24);height+=read<float>(a+28);
     }
     for(auto a=extra.first;a<extra.end;a+=8)added+=read<double>(a);
-    double v=height*area+added;
+    double v=(n?height*area:0)+added;
     return v>=-.00001 && v<2000?fmaxf(0,float(v)):-1;
+}
+// Dirt Town already maintains counts by container and material. Only
+// read the selected row. Each count has the same volume regardless of
+// density. The game bills the stored record and these grains separately.
+inline float contents(uintptr_t site,int index){
+    const auto& h=layout.hauler.f;
+    if(!site || index<0 || !h.counts || !h.materials || !h.materialStride || !(h.grainM3>0))return -1;
+    float stored=recorded(site,index);
+    if(stored<0)return -1;
+    auto counters=read<blade::Span>(site+h.counts);
+    auto materials=read<blade::Span>(site+h.materials);
+    unsigned n=0,kinds=0;
+    if(!counters.size(sizeof(uint32_t),65536*countersPerBed,n) || n%countersPerBed ||
+       !materials.size(h.materialStride,4096,kinds) || !kinds)return -1;
+    // When no row has been allocated the native query contributes zero.
+    // A positive payload with no measurable volume is handled by the caller.
+    if(unsigned(index)>=n/countersPerBed)return stored;
+    auto base=counters.first+size_t(index)*countersPerBed*sizeof(uint32_t);
+    uint64_t count=0;
+    for(unsigned i=0;i<kinds && i<countersPerBed;++i)count+=read<uint32_t>(base+i*sizeof(uint32_t));
+    double total=stored+count*h.grainM3;
+    return total>=0 && total<2000?float(total):-1;
 }
 // Pair each axle by its actual wheel centres. Determine lateral direction
 // separately for cab and bogie so steering cannot exchange sides. Stock
@@ -59,14 +81,14 @@ inline float recorded(uintptr_t site,int index){
 struct Wheels {
     unsigned leftMask=0;
     bool locate(uintptr_t m){
-        auto positions=read<blade::Span>(m+0xf8);
+        auto positions=read<blade::Span>(m+layout.hauler.f.position);
         unsigned n=0;
         if(!positions.size(sizeof(Pose),64,n) || n!=6)return false;
         unsigned mask=0;
         for(unsigned i=0;i<6;i+=2){
             auto v=positions.first+i*sizeof(Pose)+0x40;
             Vec delta=difference(read<XYZ>(v),read<XYZ>(v+sizeof(Pose)));
-            Vec axis=read<Vec>(m+(i?0x1300:0x12a0));
+            Vec axis=read<Vec>(m+(i?layout.hauler.f.rear:layout.hauler.f.front));
             float side=delta.dot(axis);
             if(!(fabsf(side)>.6f && fabsf(side)<8 && side*side>.8f*delta.dot(delta)))return false;
             mask|=1u<<(i+(side<0));
@@ -75,7 +97,7 @@ struct Wheels {
         return true;
     }
     void weigh(uintptr_t m,Readout& out){
-        auto loads=read<blade::Span>(m+0x260);
+        auto loads=read<blade::Span>(m+layout.hauler.f.forces);
         unsigned n=0;
         if(!loads.size(4,64,n) || n!=6)return;
         float all=0,left=0,front=0;
@@ -99,6 +121,8 @@ struct Trip {
     XYZ previous{};
     double metres=0,seconds=0,delivered=0;
     float minKg=-1,baseKg=-1,capacity=-1,volume=-1,limit=0;
+    int bedIndex=-1;
+    bool wasEmpty=false;
     bool raised=false,turning=false;
     Wheels wheels{};
     excavator::Alert alert=excavator::Alert::Normal;
@@ -178,43 +202,59 @@ struct Fleet {
     }
     bool update(uintptr_t site,uintptr_t m,uint64_t now,const Profile& profile,Readout& v){
         if(!m){bool was=active!=0;active=0;return was;}
-        unsigned step=read<unsigned>(site+0x16d44);
+        unsigned step=read<unsigned>(site+layout.hauler.f.time);
         if(world!=site || step<tick){
             for(auto& t:trips)t={};
             world=site;active=0;
         }
         tick=step;
         if(active==m && now<next)return false;
-        auto& t=select(m,read<unsigned>(m+0x1168));
-        auto spec=read<uintptr_t>(m+0x1158);
-        if(spec && spec!=t.spec && spec>65535 && spec<0x7ffffffff000ULL){
-            t.capacity=read<Box>(spec+0x860).capacity();
-            float limit=read<float>(spec+0x814);
+        auto& t=select(m,read<unsigned>(m+layout.hauler.f.body));
+        auto spec=read<uintptr_t>(m+layout.hauler.f.spec);
+        if(spec<=65535 || spec>=0x7ffffffff000ULL){
+            t.capacity=-1;t.spec=0;t.limit=0;
+        }else if(spec!=t.spec){
+            t.nextVolume=0;
+            t.capacity=layout.hauler.f.box?read<Box>(spec+layout.hauler.f.box).capacity():-1;
+            float limit=read<float>(spec+layout.hauler.f.limit);
             t.limit=limit>=10 && limit<100?limit:0;
             t.spec=spec;
         }
-        v.speed=fabsf(read<float>(m+0x6ac))*3.6f;
-        v.tip=read<float>(m+0x1394)/rad;
-        v.kg=read<float>(m+0x13ac);
-        v.front=read<float>(m+0x13a0);v.rear=read<float>(m+0x13a4);
-        v.steer=read<float>(m+0x1390)/rad;
-        float pitch=read<float>(m+0x13a8);
-        auto pos=read<XYZ>(m+0x12e0);
+        v.speed=fabsf(read<float>(m+layout.hauler.f.speed))*3.6f;
+        v.tip=read<float>(m+layout.hauler.f.tip)/rad;
+        v.kg=read<float>(m+layout.hauler.f.kg);
+        v.front=read<float>(m+layout.hauler.f.roll);v.rear=read<float>(m+layout.hauler.f.roll+4);
+        v.steer=read<float>(m+layout.hauler.f.steer)/rad;
+        float pitch=read<float>(m+layout.hauler.f.pitch);
+        auto pos=read<XYZ>(m+layout.hauler.f.front+offsetof(Pose,position));
         if(!(v.speed<500 && fabsf(v.tip)<110 && fabsf(v.steer)<181 &&
              fabsf(v.front)<=91 && fabsf(v.rear)<=91 && fabsf(pitch)<=91 &&
              fabs(pos.x)<1e9 && fabs(pos.y)<1e9 && fabs(pos.z)<1e9)){
             active=0;return true;
         }
         if(!(v.kg>=0 && v.kg<1e6f))v.kg=-1;
-        if(active!=m || now>=t.nextVolume){
-            if(profile.volume)t.volume=recorded(site,read<int>(m+0xfe0));
+        const int index=profile.volume?read<int>(m+layout.hauler.f.index):-1;
+        bool due=active!=m || now>=t.nextVolume || t.bedIndex!=index;
+        if(due){
             if(profile.loads && !t.wheels.leftMask)t.wheels.locate(m);
             t.nextVolume=now+volumeMs;
+            t.bedIndex=index;
         }
+        // Clear an old reading immediately on the first empty sample,
+        // even while the bed is raised and its record is still settling.
+        bool empty=v.kg>=0 && v.kg<.5f;
+        if(empty)t.volume=0;
+        else if(!profile.volume || index<0)t.volume=-1;
+        else if(due || t.wasEmpty){
+            t.volume=contents(site,index);
+            if(t.volume==0)t.volume=-1;
+            t.nextVolume=now+volumeMs;
+        }
+        t.wasEmpty=empty;
         if(profile.loads)t.wheels.weigh(m,v);
         v.volume=t.volume;
-        if(v.volume>=0 && t.capacity>0)v.free=fmaxf(0,t.capacity-v.volume);
-        t.alarms(v,pitch,read<float>(m+0x12b4)<0 || read<float>(m+0x1314)<0);
+        v.free=v.volume>=0 && t.capacity>0?fmaxf(0,t.capacity-v.volume):-1;
+        t.alarms(v,pitch,read<float>(m+layout.hauler.f.front+offsetof(Pose,y)+4)<0 || read<float>(m+layout.hauler.f.rear+offsetof(Pose,y)+4)<0);
         t.advance(v,pos,now,active==m);
         active=m;next=now+sampleMs;
         return true;

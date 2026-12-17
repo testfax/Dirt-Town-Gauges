@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <chrono>
 #include <vector>
+#include "../tests/relocation.hpp"
 
 namespace checks {
 using namespace bucket;
@@ -40,7 +41,7 @@ inline Profile fixture(){
     p.lowLimit=0x854;p.highLimit=0x858;p.tiltRate=0x874;
     return p;
 }
-inline bool probe(const char* path){
+inline bool probe(const char* path,bool reportOnly=false){
     // build.py maps the sections at their virtual addresses in a private
     // temporary file. Never launch the game or change its files.
     FILE* file=fopen(path,"rb");
@@ -64,6 +65,28 @@ inline bool probe(const char* path){
     Profile p=discover(im);
     auto ex=p.excavator;
     auto truck=p.hauler;
+    if(reportOnly){
+        auto d=p.dozer;
+        printf("Built-in catalog %u items. Class field %x. Native control rows %u.\n",p.stock.count,p.stock.classSource,p.keys.count);
+        for(unsigned i=0;i<equipmentCount;++i)printf("  %-14s %s\n",itemKeys[i],p.stock.has(Equipment(i))?"verified":"unavailable");
+        auto row=[](const char* name,bool ok){printf("%-40s %s\n",name,ok?"verified":"unavailable");return ok;};
+        bool ok=true;
+        ok&=row("Wheel loader cab, payload, tool labels",p.instruments && p.payloadKg && p.toolInterface);
+        ok&=row("Auto Level, Angle Hold",p.autoLevel && p.curlRow!=UINT32_MAX && p.keys.loader);
+        ok&=row("Excavator screen and payload",ex.screen());
+        ok&=row("Depth Perception, terrain, grains",ex.marker() && ex.grains && ex.switchRow && ex.cutForce);
+        ok&=row("Tiltrotator reset, lock and switches",ex.rot.verified() && p.playerMode && ex.switchRow);
+        ok&=row("Grade Hold, enlarged header, site clock",ex.rot.autoGrade() && ex.clip && ex.clipCall && p.siteTick);
+        ok&=row("Tool geometry, claw and held rocks",ex.toolSpec && ex.toolTips && ex.heldRocks);
+        ok&=row("Dozer blade load and grade screen",d.table && d.mesh && d.grade && d.grains && d.materials);
+        ok&=row("Dozer engine, drive effort, track slip",d.engine && d.effort && d.motion);
+        ok&=row("Hauler dials and monitors",truck.table && truck.loads && truck.volume && truck.f.box);
+        ok&=row("Auto Dump, rate controls and bed axis",truck.automatic() && p.bedRow!=UINT32_MAX);
+        ok&=row("Controls, Switches and F1",p.controls && p.f1Site);
+        ok&=row("Cab mesh and active player",p.sharedMesh && p.playerMode);
+        puts("Static checks only. Mesh fitting, hook installation and driving require the running game.");
+        return ok;
+    }
     printf("Hauler. Table %x, call %x, loads %d, volume %d.\n",truck.table,truck.call,truck.loads,truck.volume);fflush(stdout);
     assert(truck.table && truck.call && truck.loads && truck.volume && im.target(truck.call)==truck.draw);
     assert(truck.automatic() && im.target(truck.hoistCall)==truck.hoist &&
@@ -104,10 +127,10 @@ inline bool probe(const char* path){
         assert(noSpeed.table==dozer.table && noSpeed.grade && noSpeed.engine && !noSpeed.motion);
         data[velocity]^=1;
         // A change to the screen data must only disable alignment.
-        data[dozer.call+23]^=1;
+        data[dozer.call+22]^=1;
         auto fallback=discover(im).dozer;
         assert(fallback.table==dozer.table && !fallback.grade);
-        data[dozer.call+23]^=1;
+        data[dozer.call+22]^=1;
         data[dozer.call]=0x90;
         auto noDozer=discover(im);
         assert(!noDozer.dozer.table && noDozer.excavator.grains==ex.grains);
@@ -193,6 +216,19 @@ inline bool probe(const char* path){
     auto noGrip=changed(grip).excavator,noTips=changed(jaw).excavator;
     assert(!noGrip.heldRocks && noGrip.toolTips && noGrip.screen() && noGrip.marker());
     assert(!noTips.toolTips && noTips.heldRocks && noTips.screen() && noTips.marker());
+    assert(ex.rot.verified() && ex.rot.fitted && ex.rot.unit && ex.rot.angles && ex.rot.links &&
+           ex.rot.tiltRate && ex.rot.turnRate && ex.rot.mask && im.target(ex.rot.call)==ex.rot.motor);
+    for(auto address:{ex.rot.call,ex.rot.call+1,ex.rot.motor,ex.rot.call+8}){
+        auto partial=changed(address);
+        assert(!partial.excavator.rot.verified() && partial.excavator.screen() &&
+               partial.excavator.marker() && partial.hauler.automatic() && partial.instruments);
+    }
+    assert(ex.rot.autoGrade() && ex.clip && ex.clipCall && p.siteTick);
+    auto noGrade=changed(ex.rot.gradeCall).excavator;
+    auto noClip=changed(ex.clipCall).excavator;
+    assert(!noGrade.rot.autoGrade() && noGrade.rot.verified() && noGrade.screen());
+    assert(!noClip.clip && noClip.screen() && noClip.rot.autoGrade());
+    puts("PASS. Verified tiltrotator call and fields. Inconsistent rotator data leaves the existing instruments working.");
     auto noDepth=changed(ex.text[0]+1);
     assert(!noDepth.excavator.screen() && noDepth.excavator.marker() && noDepth.instruments);
     auto noRing=changed(ex.itemCall);
@@ -235,6 +271,10 @@ inline bool probe(const char* path){
     assert(!mismatch.instruments && !mismatch.autoLevel);
     auto missing=changed(p.wheelLoader+32);
     assert(!missing.instruments && !missing.autoLevel);
+    assert(missing.sharedMesh && missing.hauler.automatic() && missing.excavator.screen() && missing.dozer.table);
+    auto noLoaderCall=changed(p.loaderDrawCall);
+    assert(!noLoaderCall.instruments && noLoaderCall.sharedMesh && noLoaderCall.dozer.table && noLoaderCall.hauler.table);
+    relocation::test(im,p,data);
     layout=p;
     puts("PASS. Ten calls, moved payload, missing and conflicting data, independent feature shutdown.");
     return true;

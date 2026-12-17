@@ -29,34 +29,64 @@ struct Screen {
     int hundredths=-1;
     Attitude slope{};
     Alert alert=Alert::Normal;
+    bool depthPerception=false,rotatorFitted=false,rotatorLocked=false,rotatorAuto=false;
+    bool largeHeader=true;
 };
 inline int tonnes(double kg){
     return kg>=0 && kg<99995 ? int(floor(kg*.1+.5)) : -1;
 }
 inline Screen sample(uintptr_t game,uintptr_t m,const Profile& p,const Screen& prior,uintptr_t site=0){
     Screen s{};
-    if(!m || !p.table || read<uintptr_t>(m)!=game+p.table)return s;
+    if(!stockMachine(game,m,p.table,Equipment::Excavator))return s;
     s.machine=m;
-    s.slope=attitude(read<float>(m+0x1164),read<float>(m+0x1174),read<float>(m+0x1184));
+    s.slope=attitude(read<float>(m+layout.excavator.f.basis+4),read<float>(m+layout.excavator.f.basis+20),read<float>(m+layout.excavator.f.basis+36));
     s.alert=warning(s.slope.incline,prior.machine==m?prior.alert:Alert::Normal);
     s.hundredths=tonnes(carriedKg(site,coupled(m,p),p));
     return s;
 }
-// These coordinates are in the 504 x 768 cab texture. Draw only in the
-// original header and Reach row. Text is measured with the current font.
+// In the 504 x 768 texture, the native rule at y=96 separates the
+// readings from the full-width switch rows. The chart owns the rest.
+inline float chartTop(const Screen& s){return !s.largeHeader?100.f:s.rotatorFitted?184.f:144.f;}
 constexpr Color white=rgb(0xecf0f4), label=rgb(0xa8b7c4), border=rgb(0x455566);
 constexpr Color ice=rgb(0x73d7ff), amber=rgb(0xffc424), red=rgb(0xff5143);
+constexpr Color perceptionGreen=rgb(0x48fa87),autoYellow=rgb(0xffdf34);
 inline Color tone(Alert a){return a==Alert::Red?red:a==Alert::Amber?amber:ice;}
 template<class Painter> void paint(Painter& p,int part,const Screen& s,const char* original){
+    const bool big=s.largeHeader;
     if(part==0){
-        p.text(original,126,18,26,224,label);
-        p.text("TONNAGE",378,18,26,224,label);
-        p.line({252,10},{252,86},border,2);
+        p.text(original,126,big?18:12,big?32:22,224,label);
+        p.text("TONNAGE",378,big?18:12,big?32:22,224,label);
+        p.line({252,5},{252,big?89.f:60.f},border,2);
     }else if(part==1){
         char value[24]="--.-- t";
         if(s.hundredths>=0)snprintf(value,sizeof value,"%d.%02d t",s.hundredths/100,s.hundredths%100);
-        p.text(original,126,60,62,228,white);
-        p.text(value,378,60,62,228,ice);
+        p.text(original,126,big?63:43,big?54:42,228,white);
+        p.text(value,378,big?63:43,big?54:42,228,ice);
+        auto status=[&](float x,float y,bool on,bool automatic){
+            p.text(automatic?"Auto":on?"On":"Off",x,y,big?40:26,big?110:65,
+                   automatic?autoYellow:on?perceptionGreen:red);
+        };
+        if(big){
+            p.text("Depth Perception",188,119,36,354,white);
+            status(436,119,s.depthPerception,false);
+            if(s.rotatorFitted){
+                p.text("Lock Tilt & Turn",188,160,36,354,white);
+                status(436,160,s.rotatorLocked,s.rotatorAuto);
+            }
+            p.line({14,chartTop(s)-2},{490,chartTop(s)-2},border,2);
+        }else{
+            // If a future build moves the diagram, stay inside its original header.
+            p.line({14,66},{490,66},border,1.5f);
+            if(s.rotatorFitted){
+                p.text("Depth",92,81,24,154,label);
+                status(211,81,s.depthPerception,false);
+                p.text("Tilt Lock",344,81,24,154,label);
+                status(463,81,s.rotatorLocked,s.rotatorAuto);
+            }else{
+                p.text("Depth Perception",215,81,24,258,label);
+                status(389,81,s.depthPerception,false);
+            }
+        }
     }else if(part==2){
         Color c=tone(s.alert);
         auto name=s.alert==Alert::Red?"ROLLOVER":s.alert==Alert::Amber?"CAUTION":"INCLINE";

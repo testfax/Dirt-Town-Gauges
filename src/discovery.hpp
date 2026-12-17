@@ -3,7 +3,7 @@
 #include "profile.hpp"
 
 namespace bucket::discovery {
-// A short index of literal four-byte prefixes lets all global patterns share
+// A short index of literal three-byte prefixes lets all global patterns share
 // a single pass over .text. Always verify the complete pattern, including on
 // hash collisions. A second candidate invalidates the result.
 struct Query {
@@ -12,16 +12,17 @@ struct Query {
     uint8_t next=0;
     uint32_t expected=0;
     Pattern parent;
-    constexpr Query(const char* s,uint32_t callee=0,const char* caller=""):
-        sig(s),expected(callee),parent(caller){}
+    const char* literal;
+    constexpr Query(const char* s,uint32_t callee=0,const char* caller="",const char* name=nullptr):
+        sig(s),expected(callee),parent(caller),literal(name){}
 };
 template<size_t N> void scan(const Image& im,Query (&q)[N]){
     static_assert(N<255);
     uint8_t heads[16384]{};
-    auto hash=[](uint32_t x){return (x*2654435761u)>>18;};
+    auto hash=[](uint32_t x){return ((x&0xffffff)*2654435761u)>>18;};
     for(size_t j=0;j<N;j++){
         auto& p=q[j].sig;
-        if(p.n<4 || p.mask[0]!=255 || p.mask[1]!=255 || p.mask[2]!=255 || p.mask[3]!=255)continue;
+        if(p.n<4 || p.mask[0]!=255 || p.mask[1]!=255 || p.mask[2]!=255)continue;
         uint32_t key;
         memcpy(&key,p.value,4);
         auto& head=heads[hash(key)];
@@ -36,6 +37,7 @@ template<size_t N> void scan(const Image& im,Query (&q)[N]){
                 auto r=i+item.sig.mark;
                 auto owner=im.function(r);
                 if(owner.contains(i,item.sig.n) &&
+                   (!item.literal || im.stringAt(im.rodata,r+7+im.u32(r+3),item.literal)) &&
                    (!item.expected || im.target(r)==item.expected) &&
                    (!item.parent.n || im.at(owner,owner.begin,item.parent)))item.hits.add(r);
             }
@@ -83,37 +85,35 @@ inline bool stored(const Image& im,Span f,const Pattern& op,uint32_t offset){
 }
 
 // Identify the wheel loader via its pose update, then validate the two
-// neighboring virtual methods. The tool interface is optional (label only).
+// associated virtual methods. The tool interface is optional (label only).
 inline Span tables(const Image& im,Profile& p,uint32_t poseCopy){
     Span motion=im.function(poseCopy);
     if(!motion || !motion.contains(poseCopy,12))return {};
-    Unique wheel,tool;
+    Unique tool;
     uint32_t kind=0;
     for(uint32_t v=im.rodata.begin+16;v+112<=im.rodata.end;v+=8){
         if(im.read<uint64_t>(v-8))continue;
         int64_t adjust=im.read<int64_t>(v-16);
-        if(!adjust && im.ptr(v+32)==motion.begin){
-            uint32_t step=im.ptr(v+24),release=im.ptr(v+16);
-            if(im.at(im.text,step,"41554154555756534881ec") &&
-               im.at(im.text,release,"4154555756534883ec604889ce") &&
-               im.function(step).begin==step)wheel.add(v);
-        }
         if(adjust>=-0x4000 && adjust<=-0x100){
-            uint32_t owner=im.ptr(v+16),getter=im.ptr(v+40);
-            if(!im.at(im.text,owner,"488d81........c3") ||
-               im.read<int32_t>(owner+3)!=adjust ||
-               !im.at(im.text,getter,"8079..01740a8b415cc3"))continue;
-            uint32_t tag=im.u8(getter+2);
-            for(uint32_t i=7;i<=9;i++){
-                auto other=im.ptr(v+i*8);
-                if(im.at(im.text,other,"4889c80fb64a..84c9741580f9") && im.u8(other+6)==tag &&
-                   field(tag,0x10,0x78,1)){tool.add(v);kind=tag;break;}
+            const auto getter=member(im,v,"8079..01740a8b41..c3",true);
+            if(!getter)continue;
+            auto tag=im.u8(getter+2);
+            auto other=member(im,v,"4889c80fb64a..84c9741580f9",true);
+            if(!other || im.u8(other+6)!=tag || !field(tag,0x10,0x78,1))continue;
+            // Multiple owner methods can legitimately use the same adjustment.
+            for(unsigned i=v;i<v+160*8 && im.rodata.contains(i,8);i+=8){
+                auto owner=im.ptr(i);
+                if(!im.text.contains(owner))break;
+                if(im.at(im.text,owner,"488d81........c3") && im.read<int32_t>(owner+3)==adjust){
+                    tool.add(v);kind=tag;break;
+                }
             }
         }
     }
-    p.wheelLoader=wheel.get();p.toolInterface=tool.get();p.kind=p.toolInterface?kind:0;
+    p.wheelLoader=primary(im,motion.begin);p.toolInterface=tool.get();p.kind=p.toolInterface?kind:0;
     if(!p.wheelLoader)return {};
-    auto step=im.function(im.ptr(p.wheelLoader+24));
+    auto step=im.function(member(im,p.wheelLoader,"488b93........4c8da0........488b83........c5..10"));
+    if(!step || !member(im,p.wheelLoader,"4154555756534883ec..4889ce4889d54883b9",true))return {};
     // Copy from the empty coupler into the displayed attachment pose.
     p.couplerPose=im.u32(poseCopy);
     p.orientation=im.u32(poseCopy+8);
@@ -126,9 +126,9 @@ inline Span tables(const Image& im,Profile& p,uint32_t poseCopy){
        p.attachment+8>p.couplerPose || p.couplerPose+16>p.orientation)return {};
     return step;
 }
-inline bool drawLayout(const Image& im,const Profile& p){
-    if(!p.drawParts || !p.readFile || !p.readCoarse || !p.mallocIAT || !p.freeIAT)return false;
-    auto draw=im.function(p.drawParts),lod=im.function(p.readCoarse);
+inline bool drawLayout(const Image& im,const Profile& p,uint32_t drawEntry){
+    if(!drawEntry || !p.readFile || !p.readCoarse || !p.mallocIAT || !p.freeIAT)return false;
+    auto draw=im.function(drawEntry),lod=im.function(p.readCoarse);
     // Fixed draw-record stride and range index, live part and range sizes.
     return im.find(draw,"6644897b7a") && im.find(draw,"4881c620010000c5fe7f86e0feffff") &&
            im.find(draw,"4883c650") && im.find(draw,"4d6bc72c") && im.find(lod,"44494743");
@@ -201,46 +201,88 @@ inline bool hydraulics(const Image& im,Span step,Span motion,Profile& p){
            p.highLimit==p.lowLimit+4 && field(p.tiltRate,p.highLimit+4,p.highLimit+128) &&
            actuators(im,f,p);
 }
-inline bool stockRows(const Image& im,Profile& p){
-    // The custom action is appended to vectors with the current ABI. Require
-    // matching stock IDs, stride, scope and switches section before registering.
-    Unique rows;
-    for(uint32_t a=im.rodata.begin;a+22*104<=im.rodata.end;a+=8){
-        uint32_t b=a+21*104;
-        if(im.u8(a+9)==6 && im.u8(b+8)==0 &&
-           im.stringAt(im.rodata,im.ptr(a),"loader.lift") &&
-           im.stringAt(im.rodata,im.ptr(b),"machines.implement_lock") &&
-           im.stringAt(im.rodata,im.ptr(b+32),"SWITCHES"))rows.add(a);
+inline bool stockRows(const Image& im,Profile& p,uint32_t dispatch){
+    constexpr unsigned stride=104; // ABI, independent of the number of entries
+    auto& k=p.keys;
+    p.hauler.switches=false;
+    p.excavator.switchRow=false;
+    if(!dispatch)return false;
+    auto map=dispatch+16+im.u32(dispatch+12);
+    unsigned maxScope=im.u8(dispatch+2);
+    if(maxScope>63 || !im.rodata.contains(map,4*(maxScope+1)))return false;
+    auto context=[&](uint8_t scope)->uint8_t{
+        if(!scope || scope>maxScope)return 0;
+        auto test=map+im.u32(map+4*scope);
+        if(!im.at(im.text,test,"80fa..0f94c0c3"))return 0;
+        auto id=im.u8(test+2);
+        return id<64?id:0;
+    };
+    // Use a stable ID to find the contiguous definition table. Validate the
+    // boundaries before converting addresses to indices. A changed record
+    // size or a second table cannot silently become a live input binding.
+    auto valid=[&](uint32_t a){
+        if(!im.rodata.contains(a,stride) || im.u8(a+9)>maxScope)return false;
+        uint32_t id=im.ptr(a);
+        if(!im.rodata.contains(id,3))return false;
+        auto c=im.u8(id);
+        return c>='a' && c<='z';
+    };
+    Unique seed;
+    for(auto a=im.rodata.begin;a+stride<=im.rodata.end;a+=8)
+        if(im.u8(a+8)==2 && im.stringAt(im.rodata,im.ptr(a),"machines.drive"))seed.add(a);
+    auto begin=seed.get();
+    if(!begin)return false;
+    while(begin>=im.rodata.begin+stride && valid(begin-stride))begin-=stride;
+    k.first=begin;
+    for(;k.count<8192 && valid(begin+k.count*stride);++k.count){}
+    if(k.count<6 || k.count==8192)return false;
+    auto get=[&](const char* id,uint8_t type,bool section=false){
+        Unique row;
+        for(unsigned i=0;i<k.count;++i){
+            auto a=begin+i*stride;
+            if(im.stringAt(im.rodata,im.ptr(a),id))row.add(a);
+        }
+        auto a=row.get();
+        return a && im.u8(a+8)==type && (!section ||
+            im.stringAt(im.rodata,im.ptr(a+32),"SWITCHES")) ? a:0u;
+    };
+    auto lift=get("loader.lift",2),curl=get("loader.curl",2);
+    auto lock=get("machines.implement_lock",0,true);
+    if(lift && lock){
+        k.loaderScope=im.u8(lift+9);k.loader=context(k.loaderScope);
+        if(curl && im.u8(curl+9)==k.loaderScope && im.u8(curl+42)!=im.u8(lift+42)){
+            p.curlRow=(curl-begin)/stride;k.curlAxis=im.u8(curl+42);
+        }
     }
-    auto lift=rows.get();
-    if(!lift)return false;
-    // Match the excavator's own switch section separately from loader controls.
-    const auto horn=lift+19*104;
-    p.excavator.switchRow=p.excavator.switchRow &&
-        im.stringAt(im.rodata,im.ptr(horn),"excavator.horn") &&
-        im.u8(horn+8)==0 && im.u8(horn+9)==9 &&
-        im.stringAt(im.rodata,im.ptr(horn+32),"SWITCHES");
-    // The arm covers haulers and hooklifts. Exclude the hooklift bit,
-    // independently verified by its tailgate switch on the same context.
-    auto arm=lift-2*104,tail=lift+23*104;
-    p.hauler.switches=p.hauler.switches && im.rodata.contains(arm,104) &&
-        im.rodata.contains(tail,104) && im.stringAt(im.rodata,im.ptr(arm),"machines.lift") &&
-        im.u8(arm+8)==2 && im.u8(arm+9)==7 && im.u8(arm+42)==4 &&
-        im.read<uint16_t>(arm+72)==0x14 && im.read<uint16_t>(tail+72)==0x10 &&
-        im.stringAt(im.rodata,im.ptr(tail),"machines.tailgate_lock") &&
-        im.u8(tail+8)==0 && im.u8(tail+9)==7 && im.stringAt(im.rodata,im.ptr(tail+32),"SWITCHES");
-    // The validated loader.lift row is 16. Read the adjacent axis only
-    // when its ID, control type, scope and axis all match loader.curl.
-    const auto curl=lift+104;
-    if(im.stringAt(im.rodata,im.ptr(curl),"loader.curl") && im.u8(curl+8)==2 &&
-       im.u8(curl+9)==6 && im.u8(curl+42)==5)p.curlRow=17;
-    return true;
+    auto horn=get("excavator.horn",0,true);
+    if(horn){
+        k.excavatorScope=im.u8(horn+9);k.excavator=context(k.excavatorScope);
+        p.excavator.switchRow=k.excavator && k.excavator!=k.loader;
+    }
+    auto rotTilt=get("excavator.rotator_tilt",2),rotTurn=get("excavator.rotator_turn",2);
+    if(p.excavator.switchRow && rotTilt && rotTurn && im.u8(rotTilt+9)==k.excavatorScope &&
+       im.u8(rotTurn+9)==k.excavatorScope && im.u8(rotTilt+42)!=im.u8(rotTurn+42) &&
+       im.read<uint16_t>(rotTilt+72)==im.read<uint16_t>(rotTurn+72))
+        p.excavator.rot.mask=im.read<uint16_t>(rotTilt+72);
+    auto arm=get("machines.lift",2),gate=get("machines.tailgate_lock",0,true);
+    if(arm && gate && im.u8(arm+9)==im.u8(gate+9)){
+        k.haulerScope=im.u8(arm+9);k.hauler=context(k.haulerScope);
+        k.armMask=im.read<uint16_t>(arm+72);k.gateMask=im.read<uint16_t>(gate+72);
+        k.mask=uint16_t(k.armMask&~k.gateMask);
+        k.armAxis=im.u8(arm+42);
+        if(k.hauler && k.hauler!=k.excavator && k.hauler!=k.loader &&
+           k.gateMask && (k.gateMask&k.armMask)==k.gateMask && k.mask && !(k.mask&(k.mask-1)) &&
+           k.armAxis && (!lift || k.armAxis==im.u8(lift+42))){
+            p.bedRow=(arm-begin)/stride;p.hauler.switches=true;
+        }
+    }
+    return k.loader || p.excavator.switchRow || p.hauler.switches;
 }
 inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     Profile p{};
     enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,
-          BladePose,Grains,Density,Volume,Cells,Insert,DrivePush,ExcDepth,ExcMass,ScopeMap,BucketWidth,
-          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,Count};
+          BladePose,Grains,Density,Volume,Cells,Insert,DrivePush,ExcDepth,ExcMass,BucketWidth,
+          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,ExcPose,Clock,TimeRead,Machine,Catalog,Items,Digits,BedGrains,Count};
     constexpr char filter[]="4883ec588b416085c0780d31c04883c458c3";
     const auto f1=im.entry(filter);
     Query signatures[]={
@@ -261,50 +303,59 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
         Query("4889442428488d8424........4889442420|e8........488b8424........488b8c24........c5fc108424"),
         Query("4889f1c5f877|e8........84c00f..........",f1),
         // Independent stock dozer anchors.
-        Query("c5f8118380140000c5fa10433c4889f24889d9c5fa1183ac140000"),
+        Query("c5f81183@c5fa10433c4889f24889d9c5fa1183@c5f877e8"),
         Query("4889c1e8........4c8bb3|........488bb3........4939f60f84........c4413057c931ed"),
-        Query("4883c701e8........488b96|........488b86........c5fb5ac0c4a279b9b422bc000000"),
-        Query("c5d857e44531c9c5fb102d|........4531db48c1ef0448b9a737bde94d6f7ad3480fafc84c8da2bc000000"),
-        Query("4c8b83885b02004489f2418b149085d20f88........4c8bbba05b0200"),
-        Query("498b97885b0200899c24........4889d848c1e3024801da8b0a85c90f88........498b87a05b0200890cb8892a"),
-        Query("c5f81380b4000000|e8........488b8424........488bbc24........4889da488b4c2478c5fa1180bc000000c5fa6f83a0130000"),
-        Query("c4411a5dc9c5f877e8........|488d0d........c53a5cc0e8"),
-        Query("4889e9488d9870e20000|e8........c5fa118424........4889d9"),
-        Query("80f90c0f87........4c8d05........0fb6c9496304884c01c0ffe0"),
-        Query("c5fa109300130000|488d15........4889f1e8........c5fa109304130000c5fa118300130000"),
-        Query("c5fe7f8403e0120000c5fe6f4620c5fe7f840300130000c5fe6f4640c5fe7f840320130000488b83f8130000"),
-        Query("4883bef8130000000f84........4c8bbee80f0000488daf204a0000"),
-        Query("c5ea5a56288b93446d0100c4c1f97ed0|488d0d........c5fb11442428c5fb104748"),
-        Query("41b80000040031d2e8........b90002000048c7830016010001000000488983f0150100"),
-        Query("48898424a0010000|488d05........48898424b0010000488d05........48898424c0010000c5fa118c2498010000"),
-        Query("488b8e60020000488b8668020000c5e157db4829c8"),
-        Query("8b6f28c5c857f685ed0f88........4869ed400300004803ab00600100")
+        Query("4883c701e8........488b96|........488b86........c5fb5ac0c4a279b9b422@"),
+        Query("c5d857e44531c9c5fb102d|........4531db48c1ef0448b9a737bde94d6f7ad3480fafc84c8da2@"),
+        Query("4c8b83@4489f2418b149085d20f88........4c8bbb@"),
+        Query("498b97@899c24........4889d848c1e3024801da8b0a85c90f88........498b87@890cb8892a"),
+        Query("c5f81380........|e8........488b8424........488bbc24........4889da488b4c24..c5fa1180........c5fa6f83........"),
+        Query("c4411a5dc9c5f877e8........|488d0d........c53a5cc0e8",0,"","DEPTH"),
+        Query("4889e9488d98........|e8........c5fa118424........4889d9e8........488d9424........4889d9e8........488b4424..c5f857c0"),
+        Query("c5fa1093@|488d15........4889f1e8........c5fa1093@c5fa1183@",0,"","load_half_width"),
+        Query("c5fe7f8403@c5fe6f4620c5fe7f8403@c5fe6f4640c5fe7f8403@488b83@"),
+        Query("4883be@000f84........4c8bbe........488daf@4d85ff"),
+        Query("c5ea5a56#8b93@c4c1f97ed0|488d0d........c5fb11442428c5fb104748",0,"","tick %d carry: picks up a %.0f kg rock at (%.2f, %.2f, %.2f), squatting for it"),
+        Query("41b80000040031d2e8........b90002000048c783@01000000488983@"),
+        Query("48898424........|488d05........48898424........488d05........48898424........c5fa118c24........",0,"","cab_needle_rev"),
+        Query("488b8e@488b86@c5e157db4829c848c1f802"),
+        Query("8b6f28c5c857f685ed0f88........4869ed@4803ab@"),
+        Query("c4c17d1185@4180bd........000f84........31d2498d8d........41b880030000"),
+        Query("c4c17a2a80|........c5fa5e05........c5fa114424204c8b4e18e8"),
+        Query("488b01448b80|........4889cb488d0d........e8........488b4b08e8........488b4310c70003000000"),
+        Query("4c8b48..4989d84889c6488b8c24........|488d15........e8........488b7e..4885ff74..4c8b66..",0,"","[machine %zu %s]\n"),
+        Query("488d15........4889c148894424..e8........4885ff74.."),
+        Query("488d1d........b8........488db3........eb..0f1f004883c3204839f3"),
+        Query("410fbe142c41b80a000000|488d0d........e8........4885c075..488d45014839f873..41803c2c5f480f44fd",0,"","0123456789"),
+        Query("4189d24c8b88@89d241c1e204c5f910d0488b80@c5fb101d|........49b8................490fafc84c29c848c1f80248c1e804")
     };
     static_assert(sizeof signatures/sizeof *signatures==Count);
     scan(im,signatures);
     auto hit=[&](int i){return signatures[i].hits.get();};
-    auto scope=hit(ScopeMap);
-    p.excavator=excavator::probe(im,hit(ExcDepth),hit(ExcMass),scope);
+    auto scope=im.entry("80f9..0f87........4c8d05........0fb6c9496304884c01c0ffe0");
+    p.stock=stockClasses(im,hit(Machine),hit(Catalog),hit(Items),hit(Digits));
+    if(p.stock.has(Equipment::Excavator))p.excavator=excavator::probe(im,hit(ExcDepth),hit(ExcMass),hit(ExcPose));
     auto width=hit(BucketWidth);
     p.excavator.toolSpec=p.excavator.toolSpec && width &&
         im.stringAt(im.rodata,width+7+im.u32(width+3),"load_half_width");
     excavator::attachments(p.excavator,im,width,hit(JawPose),hit(ClawGrip),hit(RockMass),hit(RockMap));
-    p.hauler=hauler::probe(im,hit(HaulDraw),hit(HaulLoads),hit(HaulBins));
-    auto map=scope+16+im.u32(scope+12);
-    p.hauler.switches=scope && im.rodata.contains(map,52) &&
-        im.at(im.text,map+im.u32(map+7*4),"80fa020f94c0c3");
-    Span step=tables(im,p,hit(Pose));
-    if(!step)return p;
-
+    auto clockRef=hit(Clock) && hit(TimeRead) && im.u32(hit(Clock))==im.u32(hit(TimeRead))?hit(Clock):0;
+    if(clockRef)scene(p.siteTick,0,4).set(im.u32(clockRef));
+    if(p.stock.has(Equipment::Hauler))p.hauler=hauler::probe(im,hit(HaulDraw),hit(HaulLoads),hit(HaulBins),clockRef,hit(Volume),hit(BedGrains));
+    Span step=p.stock.has(Equipment::Loader)?tables(im,p,hit(Pose)):Span{};
+    if(!step)p.wheelLoader=0;
     p.mallocIAT=im.heapImport("malloc");p.freeIAT=im.heapImport("free");
     hook(im,hit(Coarse),p.coarseCall,p.readCoarse,"4157415641554154555756534881ecc8000000488d44246048894c2470");
     meshReader(im,hit(Mesh),p,ownedByLoader);
     hook(im,hit(Draw),p.loaderDrawCall,p.drawParts,"4157415641554154555756534881ec........c5f811b424........c5f811bc24........488b32488b8424");
-    p.instruments=drawLayout(im,p);
-    if(p.instruments){
-        p.excavator.grains=blade::grainGrid(im,hit(Grains),hit(Cells),hit(Insert));
-        if(p.excavator.grains)
-            p.dozer=blade::probe(im,hit(BladePose),hit(Grains),hit(Density),hit(Volume),hit(DrivePush));
+    // Verify the record ABI separately if the wheel loader caller moves.
+    const auto checked=p.drawParts?p.drawParts:im.entry("4157415641554154555756534881ec........c5f811b424........c5f811bc24........488b32488b8424");
+    p.sharedMesh=drawLayout(im,p,checked);
+    p.instruments=p.sharedMesh && p.wheelLoader && p.drawParts;
+    if(p.sharedMesh){
+        p.excavator.grains=blade::grainGrid(im,hit(Grains),hit(Cells),hit(Insert),p.terrain);
+        if(p.excavator.grains && p.excavator.f.step && p.terrain.step!=p.excavator.f.step)p.excavator.grains=0;
+        if(p.stock.has(Equipment::Dozer))p.dozer=blade::probe(im,hit(BladePose),p.excavator.grains?hit(Grains):0,hit(Density),hit(Volume),hit(DrivePush));
     }
 
     hook(im,hit(Hydraulic),p.hydraulicCall,p.hydraulicUpdate,"4157415641554154555756534881ec........c5f811b424........c5f811bc24");
@@ -312,7 +363,7 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     // getter. Verify the second load path agrees before displaying a number.
     auto mass=hit(Mass);
     auto f=im.function(mass);
-    if(f && (!p.hydraulicUpdate || f.begin==p.hydraulicUpdate)){
+    if(step && f && (!p.hydraulicUpdate || f.begin==p.hydraulicUpdate)){
         auto value=im.u32(mass);
         auto other=im.find({mass+4,f.end},"c5fa5883|........");
         if(machine(value) && value==im.u32(other) &&
@@ -320,10 +371,10 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
            (value<p.orientation || value>=p.orientation+16) &&
            (value<p.couplerPose || value>=p.couplerPose+16))p.payloadKg=value;
     }
-    if(im.u32(hit(Mode))==im.u32(hit(ModeAgain)))p.playerMode=im.u32(hit(Mode));
-    p.autoLevel=hydraulics(im,step,im.function(hit(Pose)),p);
-    if(!p.mallocIAT || !p.freeIAT || !stockRows(im,p))return p;
-    if(!p.autoLevel && !(p.instruments && ((p.excavator.marker() && p.excavator.switchRow) ||
+    if(hit(Mode) && hit(ModeAgain) && field(im.u32(hit(Mode)),0x4000,0x40000) && im.u32(hit(Mode))==im.u32(hit(ModeAgain)))p.playerMode=im.u32(hit(Mode));
+    p.autoLevel=step && hydraulics(im,step,im.function(hit(Pose)),p);
+    if(!p.mallocIAT || !p.freeIAT || !stockRows(im,p,scope))return p;
+    if(!p.autoLevel && !p.excavator.rot.verified() && !(p.sharedMesh && ((p.excavator.marker() && p.excavator.switchRow) ||
        p.hauler.automatic())))return p;
 
     uint32_t menuTarget=0;

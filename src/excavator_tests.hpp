@@ -8,22 +8,29 @@
 namespace bucket::excavator::test {
 using blade::test::put;
 struct Mock {
-    std::string texts[6]{};
+    std::string texts[10]{};
+    bool fitted=false;
+    Color colors[10]{};
     float width=0;
     int n=0,lines=0;
-    void text(const char* value,float x,float y,float size,float maxWidth,Color){
+    void text(const char* value,float x,float y,float size,float maxWidth,Color color){
         width=fminf(float(strlen(value))*.6f*size,maxWidth);
-        assert(n<6 && x>=width/2 && x+width/2<=504);
-        if(y<96){
-            assert(y-size/2>=0 && y+size/2<=94);
-            assert(x+width/2<252 || x-width/2>252);
+        assert(n<10 && x>=width/2 && x+width/2<=504);
+        if(y<185){
+            assert(y-size/2>=0);
+            if(n<4)assert((x+width/2<252 || x-width/2>252) && y+size/2<96 && size>=32);
+            else{
+                assert(y-size/2>96 && y+size/2<=(fitted?180:139) && size>=36);
+                assert(y==(n>=6?160:119));
+                assert(n%2?x-width/2>=380:x+width/2<=365);
+            }
         }else assert(y-size/2>=695 && y+size/2<754);
-        texts[n++]=value;
+        colors[n]=color;texts[n++]=value;
     }
     float lastWidth(){return width;}
     void line(Point a,Point b,Color,float w){
         for(auto v:{a,b})assert(v.x>=0 && v.x<=504 &&
-            ((v.y>=w*.5f && v.y<95) || (v.y>695 && v.y<753)));
+            ((v.y>=w*.5f && v.y<184) || (v.y>695 && v.y<753)));
         ++lines;
     }
 };
@@ -32,7 +39,7 @@ inline void panelTests(){
     p.tool=0x1a20;p.kg=0x1200;
     std::vector<char> frame(0x1a38),tool(0x1230);
     auto m=uintptr_t(frame.data()),t=uintptr_t(tool.data());
-    put(m,0,uintptr_t(0x1030));put(m,p.tool,t);
+    put(m,0,uintptr_t(0x1030));put(m,layout.stock.classSource,ItemId{"excavator_21",12});put(m,p.tool,t);
     put(t,8,blade::Path{"excavator_own_bucket",20});put(t,p.kg,1740.f);
     put(m,0x1174,1.f);
     Screen s=sample(0x1000,m,p,{});
@@ -78,14 +85,28 @@ inline void panelTests(){
         auto att=attitude(k*cosf(dir*rad),cosf(a*rad),k*sinf(dir*rad));
         assert(fabsf(att.incline-a)<.001f);
         s.slope=att;s.alert=warning(s.slope.incline,Alert::Normal);
+        s.depthPerception=(count&1)!=0;
         Mock pnt{};
         for(int i=0;i<4;i++)paint(pnt,i,s,i?"-12.34":"DEPTH");
-        assert(pnt.n==6 && pnt.lines==13 && pnt.texts[0]=="DEPTH" && pnt.texts[1]=="TONNAGE");
+        assert(pnt.n==8 && pnt.lines==14 && pnt.texts[0]=="DEPTH" && pnt.texts[1]=="TONNAGE");
         assert(pnt.texts[2]=="-12.34" && pnt.texts[3]=="1.74 t");
-        if(a>30)assert(pnt.texts[4]=="ROLLOVER");
-        if(a<19)assert(pnt.texts[4]=="INCLINE");
+        assert(pnt.texts[4]=="Depth Perception" && pnt.texts[5]==(s.depthPerception?"On":"Off"));
+        assert(pnt.colors[5]==(s.depthPerception?rgb(0x48fa87):rgb(0xff5143)));
+        if(a>30)assert(pnt.texts[6]=="ROLLOVER");
+        if(a<19)assert(pnt.texts[6]=="INCLINE");
         ++count;
     }
+    for(bool ring:{false,true})for(bool lock:{false,true})for(bool grade:{false,true}){
+        s.rotatorAuto=grade;
+        s.depthPerception=ring;s.rotatorFitted=true;s.rotatorLocked=lock;
+        Mock m{};m.fitted=true;
+        for(int i=0;i<4;++i)paint(m,i,s,i?"-12.34":"DEPTH");
+        assert(m.n==10 && m.lines==14 && m.texts[4]=="Depth Perception" && m.texts[6]=="Lock Tilt & Turn");
+        assert(m.texts[5]==(ring?"On":"Off") && m.colors[5]==(ring?rgb(0x48fa87):rgb(0xff5143)));
+        assert(m.texts[7]==(grade?"Auto":lock?"On":"Off") && m.colors[7]==(grade?rgb(0xffdf34):lock?rgb(0x48fa87):rgb(0xff5143)));
+        assert(m.texts[8]=="ROLLOVER");
+    }
+    puts("PASS. Both status labels, eight green On / red Off / yellow Auto combinations, numeric clearance and no-rotator layout.");
     printf("PASS. Excavator payload, attachment swaps, alert thresholds, %u chassis attitudes, screen bounds.\n",count);
 }
 inline void ringTests(){
