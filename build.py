@@ -45,11 +45,19 @@ def run_tests(compiler, games):
         subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
                         str(SRC / "tests.cpp"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
+        resolver = exe
+        for test in ("hauler", "hauler_clearance", "auto_dump", "excavator_runtime"):
+            exe = Path(folder) / (test + (".exe" if os.name == "nt" else ""))
+            subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
+                            "-I", str(SRC), str(ROOT / "tests" / (test + ".cpp")),
+                            "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+        # Only the image resolver accepts game binaries.
         for path in games:
             print("Checking", path, flush=True)
             mapped = Path(folder) / "game.bin"
             map_game(path, mapped)
-            subprocess.run([str(exe), str(mapped)], check=True)
+            subprocess.run([str(resolver), str(mapped)], check=True)
 
 
 def build(zig, sdk):

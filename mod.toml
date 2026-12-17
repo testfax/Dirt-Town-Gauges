@@ -1,5 +1,5 @@
 name = "DirtTownGauges"
-version = "2.6.5"
+version = "2.8.1"
 loader = "4.0.0"
 game = ["any"]
 needs = ["DirtTownGauges.dll"]
@@ -19,3 +19,18 @@ help = "Fallback for Angle Hold under Loader and Switches. Dump past -50 degrees
 name = "depth perception"
 default = "Alt+P"
 help = "Fallback for Depth Perception under Excavator and Switches. The circle hides while digging and returns when the attachment clears the ground."
+
+[[setting]]
+name = "auto dump"
+default = "Alt+J"
+help = "Fallback for Auto Dump under Hauler and Switches. Lift past 10 degrees to start."
+
+[[setting]]
+name = "dump rate up"
+default = "Alt+PageUp"
+help = "Fallback for Dump Rate Up. Increase the target by 0.5 t/s."
+
+[[setting]]
+name = "dump rate down"
+default = "Alt+PageDown"
+help = "Fallback for Dump Rate Down. Decrease the target by 0.5 t/s."
