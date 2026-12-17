@@ -1,12 +1,65 @@
-# DirtTownGauges 2.6.5
+# DirtTownGauges 2.8.1
+
+**[Extract into mods](downloads/DirtTownGauges-2.8.1-ExtractToMods.zip?raw=1)** · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.8.1)
+
+DirtTownGauges adds in-cab instruments to the [articulated hauler](#articulated-hauler), [wheel loader](#wheel-loader), [excavator](#stock-excavator) and [crawler dozer](#stock-crawler-dozer).
+
+## Articulated hauler
+
+The stock articulated hauler has two replacement dials and three cab monitors. They are added to the model as it loads. The loader, dozer and excavator keep their own instruments.
+
+### Auto Dump
+
+Open **Controls → Hauler → Switches**. The two directions have separate button assignments and work while material is flowing. Keyboard, controller and joystick assignments use the game's binding system.
+
+| Switch | Default | Action |
+| --- | --- | --- |
+| Auto Dump | Left Alt + J | Arm the hoist or turn it off immediately. |
+| Dump Rate Up | Left Alt + Page Up | Add 0.5 t/s to the target. |
+| Dump Rate Down | Left Alt + Page Down | Subtract 0.5 t/s from the target. |
+
+Auto Dump starts off. The first target is **3.0 t/s**, adjustable from 0.5 to 99.5 t/s. The green **AUTO DUMP ON** strip shows the requested rate. **DUMP RATE** at the bottom shows measured discharge. The truck graphic makes room for the strip while it is on.
+
+1. Turn on Auto Dump and choose a target.
+2. Raise the bed manually past **10°** relative to the rear chassis and release the lever. That initial continuous lift starts the cycle. If the bed is already above 10°, center the lever and turn Auto Dump on.
+3. The hoist raises, holds or eases the bed down as the load slides out. It uses the bed hinge and the change in payload over simulation time. The material, slope and available hydraulic travel determine the flow you can achieve. The mod never writes payload, grains or joint positions.
+4. When empty, the hoist lowers the bed through 10° and keeps the hinge active until the target is zero and the measured angle settles at **0.0°**. Auto Dump stays armed for the next load.
+
+**Manual override** applies during both discharge and return. From **−10% to +10%**, inclusive, the hoist ignores stick drift. Move farther in either direction to take control immediately. The green strip disappears and Auto Dump stays off until you enable it again. The switch can also turn assistance off at any time.
+
+**Empty confirmation** normally takes 0.25 seconds below 0.5 kg. After discharge or at full lift, a stable remainder below 50 kg reads 0.0 t and can start the return after 0.5 seconds. Fresh material at or above 50 kg pauses lowering immediately. A continuous reload for 0.2 seconds resets the cycle. All times use the simulation clock.
+
+Leaving the seat, switching vehicles or losing local simulation authority disengages it. The selected rate lasts for the current game session. If a load sticks at full lift, switch off to handle it manually.
+
+![Hauler instruments showing the green Auto Dump target and measured flow](docs/Auto-Dump.png)
+
+### Cab layout
+
+Haul Log and Load Split sit on short roof brackets. Dump Body rests on a low base angled to match the dash. All mounts keep their 2.7.2 positions.
+
+![Projected instrument placement with sample readings](docs/Articulated-Hauler.png)
+
+| Location | Reading |
+| --- | --- |
+| Left dial | Absolute forward or reverse speed in km/h. The needle covers 0–80 km/h. The digital display continues above 80. |
+| Right dial | Signed front and rear chassis roll, two moving level indicators and a stability warning. |
+| Lower left | A side view with a moving dump bed and hydraulic lift. Bed angle in degrees, payload in tonnes, recorded material volume, estimated free volume to the rails in m³ and dumping rate in t/s. |
+| Upper right | Left and right percentages of measured wheel loads, front axle versus both rear axles combined, and articulation angle. ARTIC LIMIT turns red at 85% of steering travel. |
+| Upper left | Kilometres driven, tonnes unloaded and average tonnes per hour for the current hauler. |
+
+**Reading the monitors.** The lower screen uses the game's payload and material volume separately. Material above the estimated level capacity can still add weight. Free volume stops at zero. The side and axle percentages reflect wheel forces including the vehicle's own weight. Bumps, braking and lifted wheels can move the split. Dashes indicate missing data or a value beyond the display range.
+
+**Haul log.** Totals are local to the session. Up to 16 recently driven haulers retain separate counters. Distance uses chassis movement while driving, excluding position jumps. Tonnage counts net payload lost with the bed tipped. A partial dump counts, as does material spilled while tipping. Re-entering a hauler keeps its totals. Time away from the controls is excluded from average output. No save file is changed.
+
+**Warnings.** The rollover indicator is an estimate based on the larger of the two chassis rolls and the cab pitch. Caution and rollover normally start at 20° and 30°. Raising the bed can lower those thresholds by up to 8°, and a load split beyond 90/10 lowers them another 4°. The alerts clear with a small margin to prevent flicker. They do not control steering, speed or tipping.
+
+**Performance and fit.** The cab uses reusable mesh ranges. The local hauler display refreshes at most 20 times per second. Auto Dump uses a fixed amount of feedback work on each selected hoist step. The material record is checked at most every 250 ms, bounded to 8,192 entries. No world grain search or per-frame text rasterization is used. The mod reads the needle pivots and spacing once when the model loads. When vertices are available it also checks the depth of dashboard trim. The preview projects the instrument geometry into a simplified outline of the supplied driving view. It uses sample readings. Live clearance can vary with the camera position and still needs a driving check.
+
+In `mods/modloader.log`, look for `Hauler Auto Dump ready`, `Stock articulated hauler ready`, `Hauler cab fitted` and `Hauler submitted two dials and three monitors`. If the stock model or game code changes, diagnostics identify which check failed.
+
+## Wheel loader
 
 The wheel loader’s overhead dial shows the tool angle. The upper display shows the payload in metric tonnes. Use Angle Hold to save a working angle or Bucket Auto Level to return to zero after a dump.
-
-**[Extract into mods](downloads/DirtTownGauges-2.6.5-ExtractToMods.zip?raw=1)** · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Release notes](https://github.com/testfax/Dirt-Town-Gauges/releases/tag/v2.6.5)
-
-## What changed in 2.6.5
-
-The excavator now shows the weight of rocks held in the claw and the payload reported by other attachments. Depth Perception places the ground ring between the moving jaws or beneath the breaker tip. The tonnage display works even when the ring is switched off.
 
 ## Changing attachments
 
@@ -117,10 +170,10 @@ Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTown
 
 Choose one installation method for the `mods` folder beside `dirttown.exe`.
 
-- **Extract** `DirtTownGauges-2.6.5-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Extract** `DirtTownGauges-2.8.1-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
 - **Leave zipped** by placing `DirtTownGauges.zip` directly in `mods`. An extracted folder takes priority over a ZIP.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.6.5` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v2.8.1` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
 For the stock dozer, look for `Stock dozer instruments ready` on startup, `Stock dozer shelf fitted` when its model loads and `Stock dozer gauges submitted` on the first successful draw. The last line identifies which mount was used. It confirms the draw request. In the cab, check that all three instruments sit clear of the grade screen.
 
@@ -140,9 +193,11 @@ python build.py --test
 python build.py --game path/to/dirttown.exe
 ```
 
-The offline tests exercise switch registration, rebinding, the cab display and ring placement. The additional callback test simulates terrain, the game API, moving jaws, multiple held rocks, duplicate and stale grip records, release, the breaker and custom tools. Run it on a Linux host from the source root.
+The offline tests include 48 simulated dump-and-close cycles, 20 delayed returns, 70 override checks, rate changes during discharge, empty sensor interruptions, ownership changes, hauler sampling, load splits, partial unloading, vehicle changes, mock DIGM mounts and the full bed animation. They also exercise switch registration, rebinding, the cab display and ring placement. The additional callback test simulates terrain, the game API, moving jaws, multiple held rocks, duplicate and stale grip records, release, the breaker and custom tools. Run it on a Linux host from the source root.
 
 ```sh
 c++ -std=c++17 -O2 -Isrc tests/excavator_runtime.cpp -o /tmp/dtg-excavator-test
 /tmp/dtg-excavator-test
 ```
+
+To reproduce the projected preview, compile `tests/hauler_clearance.cpp` with the same include path and run it with `--svg`, redirecting stdout to an SVG file. Running without that option tests four fitted camera models across five dial positions with nine readings each. For separate face details, compile `tests/hauler_preview.cpp` and redirect its output to an SVG file.

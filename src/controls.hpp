@@ -4,11 +4,26 @@
 namespace bucket::controls {
 // Native registration is enabled only on the validated registry and binding ABI.
 constexpr uint8_t loaderContext=3, loaderScope=6, excavatorContext=5, excavatorScope=9;
+constexpr uint8_t haulerContext=2,haulerScope=7;
+constexpr uint16_t haulerMask=1u<<2; // hauler, not trucks or hooklifts sharing context 2
 struct SwitchSpec {
     const char *id,*title,*hint,*key,*fallback;
     uint16_t scancode;
     uint8_t context=loaderContext;
 };
+inline constexpr char autoDumpId[]="hauler.auto_dump";
+inline constexpr char fasterId[]="hauler.dump_rate_up";
+inline constexpr char slowerId[]="hauler.dump_rate_down";
+inline constexpr SwitchSpec autoDumpSpec{
+    autoDumpId,"Auto Dump",
+    "Lift past 10 degrees and release. Moving the bed control beyond 10% either way during automatic motion turns it off.",
+    "Left Alt + J","auto dump",13,haulerContext};
+inline constexpr SwitchSpec fasterSpec{
+    fasterId,"Dump Rate Up","Increase the Auto Dump target by 0.5 tonnes per second.",
+    "Left Alt + PageUp","dump rate up",75,haulerContext};
+inline constexpr SwitchSpec slowerSpec{
+    slowerId,"Dump Rate Down","Decrease the Auto Dump target by 0.5 tonnes per second.",
+    "Left Alt + PageDown","dump rate down",78,haulerContext};
 inline constexpr char depthId[]="excavator.depth_perception";
 inline constexpr SwitchSpec depthSpec{
     depthId,"Depth Perception",
@@ -42,7 +57,9 @@ struct Control {
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
     return (((row.id==levelId || row.id==holdId) && row.scope==loaderScope) ||
-            (row.id==depthId && row.scope==excavatorScope)) &&
+            (row.id==depthId && row.scope==excavatorScope) ||
+            ((row.id==autoDumpId || row.id==fasterId || row.id==slowerId) &&
+             row.scope==haulerScope && row.machines==haulerMask)) &&
            row.kind==0 && row.owner==-1;
 }
 struct Text {const char* str;size_t size;char local[16];};
@@ -121,6 +138,13 @@ struct Switch {
            lift.scope!=loaderScope || strcmp(lock.id,"machines.implement_lock") ||
            lock.kind!=0 || strcmp(lock.section,"SWITCHES"))return -1;
         auto& horn=rows.first[35];
+        const bool haul=spec->context==haulerContext;
+        const auto& arm=rows.first[14];
+        const auto& gate=rows.first[39];
+        if(haul && (!arm.id || strcmp(arm.id,"machines.lift") || arm.scope!=haulerScope ||
+           arm.kind!=2 || arm.axis!=4 || arm.machines!=0x14 || !gate.id ||
+           strcmp(gate.id,"machines.tailgate_lock") || gate.scope!=haulerScope ||
+           gate.kind || gate.machines!=0x10 || !gate.section || strcmp(gate.section,"SWITCHES")))return -1;
         const bool excavator=spec->context==excavatorContext;
         if(excavator && (!horn.id || strcmp(horn.id,"excavator.horn") ||
            horn.scope!=excavatorScope || horn.kind || !horn.section ||
@@ -149,8 +173,9 @@ struct Switch {
         // A custom button has kind 0. Leave the stock action/axis dispatch
         // flags clear. The mod reads only this row by index.
         Control row{};
-        row.id=spec->id;row.scope=excavator?horn.scope:lift.scope;row.title=spec->title;row.hint=spec->hint;
-        row.section=excavator?horn.section:lock.section;row.owner=-1;
+        row.id=spec->id;row.scope=haul?arm.scope:excavator?horn.scope:lift.scope;
+        row.machines=haul?haulerMask:0;row.title=spec->title;row.hint=spec->hint;
+        row.section=haul?gate.section:excavator?horn.section:lock.section;row.owner=-1;
         if(loaded){
             DeviceSet binding=factoryBinding(*spec);
             auto* beforeActive=append(loaded->current,active,n,binding);
@@ -214,10 +239,12 @@ struct PollState {
         }
         return false;
     }
-    BucketInput bucketInput(){
-        if(!layout.curlRow || !valid(layout.curlRow))return BucketInput::Unknown;
+    BucketInput bucketInput(){return axisInput(layout.curlRow,loaderContext);}
+    BucketInput bedInput(){return axisInput(14,haulerContext);} // verified machines.lift
+    BucketInput axisInput(unsigned row,uint8_t required){
+        if(!row || !valid(row,required))return BucketInput::Unknown;
         for(uint8_t device=0;device<3;device++){
-            auto* s=slot(layout.curlRow,device);
+            auto* s=slot(row,device);
             if(!s)continue;
             // Test directions separately. Opposing inputs can sum to zero
             // without the player having let go of either control.
@@ -225,7 +252,7 @@ struct PollState {
             for(auto* source:sources){
                 float v=value(*source,device);
                 if(!isfinite(v))return BucketInput::Unknown;
-                if(fabsf(v)>(device==0?0.f:neutralLimit))return BucketInput::Moving;
+                if(fabsf(v)>(device==0 && required==loaderContext?0.f:neutralLimit))return BucketInput::Moving;
             }
         }
         return BucketInput::Neutral;

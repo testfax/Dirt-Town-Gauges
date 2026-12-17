@@ -1,4 +1,68 @@
-DirtTownGauges 2.6.5
+DirtTownGauges 2.8.1
+
+STOCK ARTICULATED HAULER
+
+Auto Dump starts off. Open Controls > Hauler > Switches to assign
+keyboard, gamepad or joystick buttons. The default keys are
+
+  Auto Dump        Left Alt + J
+  Dump Rate Up     Left Alt + Page Up
+  Dump Rate Down   Left Alt + Page Down
+
+Each press changes the target by 0.5 t/s, even while unloading. The
+target starts at 3.0 t/s and ranges from 0.5 to 99.5 t/s for this
+session. The green AUTO DUMP ON strip shows the target. DUMP RATE
+below shows measured tonnes per second.
+
+Raise the bed past 10 degrees relative to the rear chassis. Release
+the lever. Turning the switch on above 10 degrees also starts a cycle.
+The controller adjusts the hoist using the drop in payload over time.
+Actual flow depends on the slope, material and hydraulic limits.
+Once empty, the hoist lowers the bed until both the hinge target
+and measured bed angle settle at zero. The switch stays on for the
+next load. A stable trace of material reading 0.0 t after a dump or
+at full lift can also trigger the return after half a second.
+
+The first lift through 10 degrees is manual. Once you release that
+lift, movements within -10% to +10% inclusive are ignored. Move
+beyond that band in either direction while dumping or returning to
+turn Auto Dump off and resume manual control. The green strip clears.
+Use the switch to cancel at any time or to enable Auto Dump again.
+Leaving the seat or losing simulation authority turns the switch off.
+
+Look for "Hauler Auto Dump ready" in mods/modloader.log. A change to
+the hoist that fails the startup checks leaves the monitors available.
+
+Haul Log and Load Split sit high on short roof brackets. The smaller
+Dump Body screen rests on the left dashboard shelf. The dials move forward from the
+factory needle pivots to clear the original markings. The left dial
+combines digital speed in km/h and a 0–80 km/h needle. The right shows
+front and rear chassis roll. CAUTION starts at 20 degrees and ROLLOVER
+at 30 degrees, with earlier warnings for a raised bed or extreme side
+imbalance. Warnings are estimates and never change the controls.
+
+The screen beside the black mount shows the actual dump-body angle,
+a moving bed and hydraulic ram, payload in tonnes, recorded volume
+and remaining space to the bed rails in cubic metres. Remaining space
+is a geometric estimate. The dump rate is measured in tonnes per
+second over a short rolling window.
+
+Upper right shows left/right and front/rear wheel load shares including
+vehicle weight. Rear combines both rear axles. ARTIC LIMIT lights at
+85 percent of maximum steering travel and clears below 78 percent.
+Missing readings show dashes.
+
+Upper left shows trip distance in kilometres, total tonnes unloaded and
+average tonnes per hour in control of that hauler. The log counts net
+payload lost when tipping, including partial dumps. Spillage with the
+bed down is excluded. Up to 16 haulers retain separate session totals.
+There is no persistent save or network traffic for these readings.
+
+The mod fits the cab when its model is read. It refreshes the displays up
+to 20 times a second and samples the local volume record up to four
+times a second. The selected hoist uses feedback each physics step. In mods/modloader.log, look for the three messages
+"Stock articulated hauler ready", "Hauler cab fitted" and
+"Hauler submitted two dials and three monitors".
 
 STOCK EXCAVATOR
 Go to Controls > Excavator > Switches > Depth Perception.
@@ -206,7 +270,7 @@ https://github.com/veilednet/DirtTownModLoader/releases
    If the new file already exists, copy only the shortcut values you want.
    In-game switch assignments keep their existing IDs.
 3. Install one package in the mods folder beside dirttown.exe.
-   - Extract DirtTownGauges-2.6.5-ExtractToMods.zip into mods to get
+   - Extract DirtTownGauges-2.8.1-ExtractToMods.zip into mods to get
      mods/DirtTownGauges/DirtTownGauges.dll and mod.toml.
    - Or place DirtTownGauges.zip intact in mods. An extracted folder
      takes priority, so move any extracted copy out of mods first.
@@ -217,8 +281,8 @@ DirtTownGauges folder or ZIP that you installed.
 
 BINDINGS AND TROUBLESHOOTING
 Your in-game assignments take priority. The loader reads "auto level",
-"angle hold" and "depth perception" in mod_configs/DirtTownGauges.ini
-only as fallback keys
+"angle hold", "depth perception", "auto dump", "dump rate up" and
+"dump rate down" in mod_configs/DirtTownGauges.ini as fallback keys
 when the corresponding switch cannot register. If you clear a binding
 in the game, the INI shortcut stays inactive for that registered row.
 
@@ -227,7 +291,7 @@ After opening Controls, look for "Controls menu read Angle Hold" and
 the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 2.6.5 locates game functions and vehicle fields once at startup.
+Version 2.8.1 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
