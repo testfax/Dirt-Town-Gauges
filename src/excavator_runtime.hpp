@@ -11,7 +11,74 @@ using Finalize=void(*)(uintptr_t,Item*,unsigned);
 void* oldSource=nullptr;
 void* oldText[4]{};
 void* oldItem=nullptr;
-bool screenReady=false,markerReady=false;
+bool screenReady=false,markerReady=false,pagesReady=false;
+Readings pageLive{},pageCab{};
+SRWLOCK pageLock=SRWLOCK_INIT;
+uint64_t pageDue=0;
+// The tick thread is the only writer. The render thread uses pageLive.
+Readings pageTickData{};
+SoilGrid::CellCache bucketCells{};
+FloorReadout floorReadout{};
+uint64_t bucketCheck=0,watchUntil=0;
+SeatMemory<DigSwitches> settings{};
+unsigned fallbackStep=0;
+uintptr_t pageMachine=0,pageTool=0;
+volatile LONG pageFault=0;
+void publishPage(const Readings& next){
+    AcquireSRWLockExclusive(&pageLock);
+    pageLive=next;
+    ReleaseSRWLockExclusive(&pageLock);
+}
+void pageTick(uintptr_t site,uintptr_t m,DigSwitches& saved,bool entered){
+    const bool previous=actions[8].pressed(),next=actions[9].pressed();
+    if(m && previous!=next)saved.secondPage=!saved.secondPage;
+    if(!m || !saved.secondPage){
+        if(pageMachine){pageMachine=pageTool=0;publishPage({});}
+        return;
+    }
+    const auto now=GetTickCount64();
+    const auto& p=layout.excavator;
+    const auto tool=p.tool?read<uintptr_t>(m+p.tool):0;
+    const bool changed=entered || m!=pageMachine || tool!=pageTool;
+    if(changed){floorReadout={};bucketCheck=watchUntil=0;}
+    const bool refresh=changed || now>=pageDue;
+    auto& data=pageTickData;
+    // During a press and briefly after it, check every tick. Otherwise
+    // poll the contact list at 33 ms without refreshing tracks or rams.
+    if(!refresh && (!tool || now<bucketCheck))return;
+    if(refresh){
+        pageMachine=m;pageTool=tool;pageDue=now+pageInterval;
+        data={};data.machine=m;bucketCells.count=0;
+        __try {
+            readRams(data,m,p.page);
+        } __except(EXCEPTION_EXECUTE_HANDLER){
+            for(auto& v:data.hydraulic)v=-1;
+        }
+    }
+    data.soil[BucketFloor]=-1;
+    bool planing=false;
+    __try {
+        SoilGrid grid{};
+        if(grid.open(site,p.page,(CellRead)(game+p.page.cell))){
+            if(refresh)grid.tracks(data,m,p);
+            if(tool)data.soil[BucketFloor]=grid.floorCompaction(site,coupled(m,p),p,bucketCells,planing);
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER){
+        data.soil[BucketFloor]=-1;
+        if(!InterlockedExchange(&pageFault,1))
+            ml->Log(MOD,"Excavator compaction unavailable. Showing -.- for the bucket floor.");
+    }
+    if(data.soil[BucketFloor]>=0)watchUntil=now+pageInterval;
+    bucketCheck=now<watchUntil?0:now+33;
+    const unsigned step=layout.siteTick?settings.tick:++fallbackStep;
+    const int lastFloor=floorReadout.shown;
+    const int floorValue=floorReadout.update(data.soil[BucketFloor],step,now,planing);
+    if(refresh || floorValue!=lastFloor){
+        auto shown=data;
+        shown.soil[BucketFloor]=floorValue;
+        publishPage(shown);
+    }
+}
 volatile LONG mountLog=0,markerLog=0,cabLog=0,problem=0;
 Screen cab{};
 using Clip=void(*)(void*,const Point*,const Point*,bool);
@@ -25,8 +92,8 @@ void diagramClip(void* list,const Point* start,const Point* end,bool intersect){
     }
     ((Clip)oldClip)(list,start,end,intersect);
 }
-SeatMemory<DigSwitches> settings{};
 Surface ground{};
+RockSurface rocks{};
 Tips tips{};
 Target target{};
 // The switch can be on while the teeth are buried or the tool is off.
@@ -42,6 +109,11 @@ uintptr_t identify(uintptr_t site,uintptr_t machine){
     if(screenReady){
         __try {
             cab=excavator::sample(game,m,layout.excavator,cab,site);
+            if(pagesReady){
+                AcquireSRWLockShared(&pageLock);
+                pageCab=pageLive;
+                ReleaseSRWLockShared(&pageLock);
+            }
             cab.largeHeader=enlarged;
             cab.depthPerception=cab.machine && enabledMachine()==cab.machine;
             cab.rotatorFitted=cab.machine && wrist::available()==cab.machine;
@@ -74,6 +146,11 @@ struct Native {
         add(list,font,size,&pos,color,value,nullptr,0,nullptr);
     }
     float lastWidth()const{return width;}
+    void rect(float x,float y,float right,float bottom,Color c){
+        using Fill=void(*)(void*,const Point*,const Point*,Color,float,int);
+        Point start{x,y},end{right,bottom};
+        ((Fill)(game+layout.excavator.page.rect))(list,&start,&end,c,0.f,0);
+    }
     void line(Point a,Point b,Color color,float widthPx){
         ((Line)(game+layout.excavator.line))(list,&a,&b,color,widthPx);
     }
@@ -86,10 +163,19 @@ template<int I> void text(void* list,void* font,float size,const Point* pos,Colo
     }
     __try {
         Native p{list,font,originalText};
+        if(pagesReady && pageCab.machine==cab.machine){
+            if(I==3)paintPage(p,pageCab,cab);
+            return;
+        }
         paint(p,I,cab,str);
         if(I==3 && !cabLog && !InterlockedExchange(&cabLog,1))
             ml->Log(MOD,"Excavator cab submitted. Depth, tonnage, Depth Perception, inclination and rollover alert.");
     } __except(EXCEPTION_EXECUTE_HANDLER){
+        if(pagesReady && pageCab.machine==cab.machine){
+            pagesReady=false;
+            ml->Log(MOD,"Excavator second page unavailable. Restored first page.");
+            return;
+        }
         screenReady=false;
         originalText(list,font,size,pos,color,str,end,wrap,clip);
         ml->Log(MOD,"Excavator screen unavailable. Restored original text.");
@@ -98,13 +184,13 @@ template<int I> void text(void* list,void* font,float size,const Point* pos,Colo
 void clear(){
     tips={};
     if(!ground.lastTool && !target.machine)return;
-    ground={};
+    ground={};rocks={};
     AcquireSRWLockExclusive(&targetLock);
     target={};
     ReleaseSRWLockExclusive(&targetLock);
 }
 void tick(uintptr_t site,uintptr_t m){
-    if(!markerReady && !wrist::ready)return;
+    if(!markerReady && !wrist::ready && !pagesReady)return;
     __try {
         const bool pressed=markerReady && actions[2].pressed();
         auto& p=layout.excavator;
@@ -112,6 +198,7 @@ void tick(uintptr_t site,uintptr_t m){
         const bool entered=settings.visit(site,m);
         if(entered){publishSwitch(0);clear();}
         auto& saved=settings.value;
+        if(pagesReady)pageTick(site,m,saved,entered);
         if(wrist::ready)wrist::tick(site,m,saved,entered);
         if(!m || !markerReady)return;
         if(pressed){
@@ -123,11 +210,20 @@ void tick(uintptr_t site,uintptr_t m){
         if(!enabled || !mountLog){clear();return;}
         const auto a=coupled(m,p);
         if(!a.tool){clear();return;}
-        if(tips.update(a,p.toolTips)){ground={};ground.lastTool=a.tool;}
+        if(tips.update(a,p.toolTips)){ground={};rocks={};ground.lastTool=a.tool;}
         auto point=tips.position(read<Position>(m+layout.excavator.f.tip));
         const float force=p.cutForce && a.kind==Kind::Bucket?read<float>(m+p.cutForce):0.f;
-        auto anchor=ground.at(site,m,point,read<float>(site+layout.excavator.f.step),GetTickCount64(),
+        const auto now=GetTickCount64();
+        auto anchor=ground.at(site,m,point,read<float>(site+layout.excavator.f.step),now,
             [&](float x,float z){return ((Height)(game+p.ground))(site,x,z);},p.grains,force>0);
+        if(anchor.machine && p.rock.pose){
+            __try {
+                rocks.update(anchor,point,site,a,now,p,(BodyPose)(game+p.rock.pose),game+p.rock.variants);
+            } __except(EXCEPTION_EXECUTE_HANDLER){
+                rocks={};p.rock.pose=0;
+                ml->Log(MOD,"Depth Perception lost rock data. Keeping terrain and pile placement.");
+            }
+        }
         auto sample=groundRing(anchor,a.tool);
         // Publish a hidden target immediately while retaining the switch
         // and surface state so lifting the attachment restores the ring.
@@ -135,6 +231,7 @@ void tick(uintptr_t site,uintptr_t m){
         target=sample;
         ReleaseSRWLockExclusive(&targetLock);
     } __except(EXCEPTION_EXECUTE_HANDLER){
+        if(pageMachine){pageMachine=pageTool=0;publishPage({});}
         wrist::clear();publishSwitch(0);clear();
         if(!InterlockedExchange(&problem,1))ml->Log(MOD,"Depth Perception suspended after a missing position or terrain reading.");
     }
@@ -146,16 +243,19 @@ void item(uintptr_t m,Item* draw,unsigned mode){
     if(!markerReady || !draw || draw->rest[0]!=10 || !mountLog)return;
     __try {
         auto mesh=read<const LiveMesh*>(m+layout.excavator.f.mesh);
-        if(!mesh || uintptr_t(mesh->rangeEnd)-uintptr_t(mesh->ranges)!=(size_t(draw->range)+2)*44)return;
+        if(!mesh)return;
+        const size_t bytes=uintptr_t(mesh->rangeEnd)-uintptr_t(mesh->ranges);
+        if(bytes!=(size_t(draw->range)+ring.nr)*44 && bytes!=(size_t(draw->range)+1)*44)return;
         unsigned first=0;
-        if(!panel(*mesh,first) || draw->range!=first)return;
+        if(!panel(*mesh,first))return;
+        if(draw->range!=first){place(*draw,first,m,{});return;}
         AcquireSRWLockShared(&targetLock);
         auto local=target;
         ReleaseSRWLockShared(&targetLock);
         if(local.machine==m && local.tool!=read<uintptr_t>(m+layout.excavator.tool))local={};
         bool visible=place(*draw,first,m,local);
         if(visible && !markerLog && !InterlockedExchange(&markerLog,1))
-            ml->Log(MOD,"Depth Perception submitted the pale-yellow ground ring.");
+            ml->Log(MOD,"Depth Perception submitted the raised ground ring.");
     } __except(EXCEPTION_EXECUTE_HANDLER){
         if(!InterlockedExchange(&problem,1))ml->Log(MOD,"Depth Perception skipped an invalid render item.");
     }

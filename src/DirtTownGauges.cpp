@@ -4,6 +4,8 @@
 #include "shelf.hpp"
 #include "controls.hpp"
 #include "excavator.hpp"
+#include "rock_surface.hpp"
+#include "excavator_page.hpp"
 #include "hauler_cab.hpp"
 #include "auto_dump.hpp"
 #include "preferences.hpp"
@@ -102,7 +104,8 @@ struct Action {
 };
 Action actions[]={{{&controls::levelSpec}},{{&controls::holdSpec}},{{&controls::depthSpec}},
                   {{&controls::autoDumpSpec}},{{&controls::fasterSpec}},{{&controls::slowerSpec}},
-                  {{&controls::resetSpec}},{{&controls::lockSpec}}};
+                  {{&controls::resetSpec}},{{&controls::lockSpec}},
+                  {{&controls::previousPageSpec}},{{&controls::nextPageSpec}}};
 #include "hauler_runtime.hpp"
 #include "rotator_runtime.hpp"
 #include "excavator_runtime.hpp"
@@ -153,7 +156,8 @@ void installSwitches(controls::Registry* reg,controls::Bindings* loaded,bool men
     for(auto& action:actions){
         const bool dig=action.binding.spec->context==controls::excavatorContext;
         const bool rot=controls::rotatorId(action.binding.spec->id);
-        if(dig && (!layout.excavator.switchRow || !(rot?wrist::ready:digger::markerReady)))continue;
+        const bool page=controls::pageId(action.binding.spec->id);
+        if(dig && (!layout.excavator.switchRow || !(page?digger::pagesReady:rot?wrist::ready:digger::markerReady)))continue;
         bool haul=action.binding.spec->context==controls::haulerContext;
         if(haul && (!assist::ready || !layout.hauler.switches))continue;
         if(!dig && !haul && !InterlockedCompareExchange(&available,0,0))continue;
@@ -517,16 +521,29 @@ void drawLoader(uintptr_t spec,const LiveMesh* mesh,uint32_t model,uintptr_t fra
             ml->Log(MOD,"First 3D cab instrument submitted with %u fixed draw slots.",instrumentSlots);
     } __except(EXCEPTION_EXECUTE_HANDLER){suspend(snapshot());}
 }
-// Only recognize a redirected reader when the destination is executable
-// code in the same loaded DLL as the Mod Loader API. Never call it directly.
-bool loaderOwnsReader(uintptr_t address){
-    MEMORY_BASIC_INFORMATION api{},reader{};
+// Only accept handlers in the same executable image as the Mod Loader API.
+bool loaderOwnsCode(uintptr_t address){
+    MEMORY_BASIC_INFORMATION api{},target{};
     if(!VirtualQuery((const void*)ml->HookCall,&api,sizeof api) ||
-       !VirtualQuery((const void*)address,&reader,sizeof reader))return false;
+       !VirtualQuery((const void*)address,&target,sizeof target))return false;
     constexpr DWORD code=PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    return reader.State==MEM_COMMIT && reader.Type==MEM_IMAGE && api.AllocationBase &&
-           reader.AllocationBase==api.AllocationBase && !(reader.Protect&PAGE_GUARD) &&
-           (reader.Protect&code)!=0;
+    return target.State==MEM_COMMIT && target.Type==MEM_IMAGE && api.AllocationBase &&
+           target.AllocationBase==api.AllocationBase && !(target.Protect&PAGE_GUARD) &&
+           (target.Protect&code)!=0;
+}
+// The loader's draw_item jump and original body are on a private stub
+// page. Copy once during discovery, without calling any inspected address.
+bool readItemStub(uintptr_t address,void* out,size_t count){
+    MEMORY_BASIC_INFORMATION region{};
+    constexpr DWORD readableCode=PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if(!VirtualQuery((const void*)address,&region,sizeof region) ||
+       region.State!=MEM_COMMIT || region.Type!=MEM_PRIVATE ||
+       (region.Protect&PAGE_GUARD) || !(region.Protect&readableCode))return false;
+    const size_t offset=address-uintptr_t(region.BaseAddress);
+    if(offset>=region.RegionSize || count>region.RegionSize-offset)return false;
+    __try {memcpy(out,(const void*)address,count);}
+    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+    return true;
 }
 // All discovery happens here, before the first subscription or hook.
 // The module is already mapped and relocated by Windows.
@@ -537,7 +554,7 @@ bool resolve(){
     const auto* nt=(const IMAGE_NT_HEADERS64*)(game+dos->e_lfanew);
     discovery::Image im{};
     if(!im.init(ml->game,nt->OptionalHeader.SizeOfImage,game))return false;
-    layout=discovery::discover(im,loaderOwnsReader);
+    layout=discovery::discover(im,loaderOwnsCode,readItemStub);
     if(layout.sharedMesh && layout.playerMode)dozer=layout.dozer;
     if(layout.mallocIAT && layout.freeIAT){
         gameAlloc=read<controls::Alloc>(game+layout.mallocIAT);
@@ -554,7 +571,7 @@ void start(){
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v1.0.0 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v1.1.0 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,
@@ -583,6 +600,14 @@ void start(){
         install(ex.text[2],ex.drawText,digger::text<2>,&digger::oldText[2]) &&
         install(ex.text[3],ex.drawText,digger::text<3>,&digger::oldText[3]);
     digger::enlarged=digger::screenReady && install(ex.clipCall,ex.clip,digger::diagramClip,&digger::oldClip);
+    const auto& page=ex.page;
+    digger::pagesReady=digger::screenReady && page.rect && subscribed && layout.playerMode && ml->KeyPressed;
+    ml->Log(MOD,"Excavator pages=%d. Tracks=%d bucket shell=%d rams=%d pump=%d. Page 2 refresh %u ms.",
+        digger::pagesReady,page.cell && page.poses,page.cell && page.profile && page.contacts && page.body && ex.toolTips,
+        page.ram!=0,page.flow!=0,excavator::pageInterval);
+    ml->Log(MOD,"Bucket compaction contacts. Ground=%d soil fields=%d.",page.contacts!=0,page.fields!=0);
+    ml->Log(MOD,"Bucket floor. Physical width=%d configured shell=%d. Planing lip guard 8 cm. 33 ms idle check, idle -.-",
+            page.shellWidth!=0,page.boxes!=0);
     ml->Log(MOD,"Excavator large status rows %s.",digger::enlarged?"ready":"unavailable");
     // Hook the mesh reader last so that partial setup cannot append geometry
     // without a matching draw callback and distance-mesh reader.
@@ -603,12 +628,20 @@ void start(){
     truck::enabled=truck::enabled && roof;
     ml->Log(MOD,"Stock articulated hauler %s. Wheel loads %d, stored and loose bed volume %d. Updates %u / %u ms.",
             truck::enabled?"ready":"unavailable",layout.hauler.loads,layout.hauler.volume,hauler::sampleMs,hauler::volumeMs);
-    digger::markerReady=digger::markerReady && roof;
+    const bool drawHook=digger::markerReady;
+    digger::markerReady=drawHook && roof;
+    if(digger::markerReady)
+        ml->Log(MOD,"Depth Perception draw path: %s.",ex.itemRedirected?"Mod Loader draw_item":"game");
+    else
+        ml->Log(MOD,"Depth Perception checks: mesh=%d tick=%d keys=%d player=%d machine=%d tool=%d ground=%d draw=%d redirected=%d hook=%d.",
+                roof,subscribed,ml->KeyPressed!=nullptr,layout.playerMode!=0,ex.table!=0,ex.tool!=0,
+                ex.ground!=0,ex.itemCall!=0,ex.itemRedirected,drawHook);
     if(digger::markerReady)ml->Log(MOD,"Depth Perception ground ring and auto-hide ready. Cutting force=%d tool geometry=%d.",
         ex.cutForce!=0,ex.toolSpec);
     ml->Log(MOD,"Excavator attachment tips=%d held rock mass=%d.",ex.toolTips,ex.heldRocks);
     if(digger::markerReady)ml->Log(MOD,"Depth Perception surface: %s.",
         ex.grains?"terrain and local loose grains":"terrain only, grain index unavailable");
+    if(digger::markerReady)ml->Log(MOD,"Depth Perception raised rim ready. Rock surfaces=%d.",ex.rock.pose!=0);
     ml->Log(MOD,"Stock excavator screen %s. Depth Perception %s. Switch layout %s.",
         digger::screenReady?"ready":"unavailable",digger::markerReady?"ready":"unavailable",
         ex.switchRow?"verified":"unavailable");
@@ -638,7 +671,7 @@ void start(){
     if(!ready){
         ml->Log(MOD,"Auto Level and Angle Hold off. Hydraulics or local simulation checks unavailable.");
         // The excavator switch does not depend on wheel loader hydraulics.
-        if(!assist::ready && !wrist::ready && (!digger::markerReady || !ex.switchRow))return;
+        if(!assist::ready && !wrist::ready && ((!digger::markerReady && !digger::pagesReady) || !ex.switchRow))return;
     }
     // Without a verified controls ABI, the normal loader shortcut still works.
     // Install the default parser before any callback that can add the new rows.

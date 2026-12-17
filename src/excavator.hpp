@@ -115,34 +115,47 @@ template<class Painter> void paint(Painter& p,int part,const Screen& s,const cha
     }
 }
 
-// Immutable geometry baked into the DLL at compile time. The engine uploads
-// these two ranges with the excavator. Only a world transform and the range
-// selection change at runtime. No runtime circle tessellation or HUD overlay.
-constexpr char tag[]="dtg_depth_ring_1";
+// The stock mesh emits a contiguous suffix of three ranges. Only its first
+// draw item displays a ring. Redirect the spare color to the hidden range.
+constexpr char tag[]="dtg_depth_ring_2";
 constexpr unsigned segments=32;
 constexpr float radius=.16f;
-// The Escape menu uses paper palette 1 for its card.
-constexpr Color ringColor=rgb(0xefe0a6);
+constexpr Color ringColor=rgb(0xefe0a6),rimColor=rgb(0x040404);
 struct Ring {
-    Vertex v[segments*2+3]{};
-    uint32_t idx[segments*6+3]{};
-    Range ranges[2]{{0,10,0,segments*6,0},{0,10,segments*6,3,0}};
-    unsigned nv=segments*2+3,ni=segments*6+3,nr=2;
+    // A closed profile gives a silhouette even when the eye is level with
+    // the ring. Dark shoulders outline the paper face on light terrain.
+    static constexpr unsigned bands=6,verts=segments*2*bands,indices=segments*6*bands;
+    static constexpr float top=.020f,bottom=-.014f;
+    Vertex v[verts*2+3]{};
+    uint32_t idx[indices*2+3]{};
+    Range ranges[3]{{0,10,0,indices,0},{0,10,indices*2,3,0},{0,10,indices,indices,0}};
+    unsigned nv=verts*2+3,ni=indices*2+3,nr=3;
     constexpr Ring(){
-        float x=1,z=0;
-        for(unsigned i=0;i<segments;i++){
-            unsigned a=i*2,b=(a+2)%(segments*2);
-            v[a]={{x*(radius-.031f),0,z*(radius-.031f)},{0,1,0},ringColor};
-            v[a+1]={{x*radius,0,z*radius},{0,1,0},ringColor};
-            idx[i*6]=a;idx[i*6+1]=b;idx[i*6+2]=a+1;
-            idx[i*6+3]=a+1;idx[i*6+4]=b;idx[i*6+5]=b+1;
-            float next=x*.9807852804f-z*.1950903220f;
-            z=x*.1950903220f+z*.9807852804f;x=next;
+        constexpr float inner=radius-.039f;
+        constexpr float profile[bands+1][2]={{inner+.005f,top},{radius-.005f,top},
+            {radius,top-.005f},{radius,bottom},{inner,bottom},{inner,top-.005f},{inner+.005f,top}};
+        constexpr float normals[bands][2]={{0,1},{.707107f,.707107f},{1,0},{0,-1},{-1,0},{-.707107f,.707107f}};
+        for(unsigned style=0;style<2;++style)for(unsigned j=0;j<bands;++j){
+            float x=1,z=0;
+            const auto color=style==0 && j==0?ringColor:rimColor;
+            unsigned base=style*verts+j*segments*2;
+            for(unsigned i=0;i<segments;i++){
+                const unsigned a=base+i*2,b=base+(i+1)%segments*2;
+                for(unsigned k=0;k<2;++k){
+                    const float r=profile[j+k][0];
+                    v[a+k]={{x*r,profile[j+k][1],z*r},
+                            {x*normals[j][0],normals[j][1],z*normals[j][0]},color};
+                }
+                const unsigned at=style*indices+(j*segments+i)*6;
+                idx[at]=a;idx[at+1]=b;idx[at+2]=a+1;
+                idx[at+3]=a+1;idx[at+4]=b;idx[at+5]=b+1;
+                float next=x*.9807852804f-z*.1950903220f;
+                z=x*.1950903220f+z*.9807852804f;x=next;
+            }
         }
-        // A hidden, submillimeter triangle keeps the game's draw count stable.
-        v[nv-3]={{0,0,0},{0,1,0},rgb(0x202428)};
-        v[nv-2]={{0,0,.0001f},{0,1,0},rgb(0x202428)};
-        v[nv-1]={{.0001f,0,0},{0,1,0},rgb(0x202428)};
+        v[nv-3]={{0,0,0},{0,1,0},rimColor};
+        v[nv-2]={{0,0,.0001f},{0,1,0},rimColor};
+        v[nv-1]={{.0001f,0,0},{0,1,0},rimColor};
         idx[ni-3]=nv-3;idx[ni-2]=nv-2;idx[ni-1]=nv-1;
     }
 };
@@ -156,28 +169,30 @@ inline bool mount(const Asset& a,Part& child){
     child.parent=base;child.rotation.w=1;
     return true;
 }
-inline bool panel(const LiveMesh& mesh,unsigned& start){return suffix(mesh,start,tag,2);}
+inline bool panel(const LiveMesh& mesh,unsigned& start){return suffix(mesh,start,tag,ring.nr);}
 struct Target {
     uintptr_t machine=0,tool=0;
     Pose pose{};
+    bool rock=false;
 };
 struct Anchor {
     uintptr_t machine=0;
     Position center{};
     float sx=0,sz=0;
     double gap=0;
+    bool rock=false;
 };
-// Keep the mesh in one world-space plane. The game's camera projection
-// supplies the apparent ellipse. No view transform enters the placement.
+// The rim stays aligned with the surface, including at shallow viewing angles.
 inline Target groundRing(const Anchor& a,uintptr_t tool){
     if(!a.machine || !tool || !(a.gap>0))return {};
     Target t{};
-    t.machine=a.machine;t.tool=tool;
+    t.machine=a.machine;t.tool=tool;t.rock=a.rock;
     const float sx=a.sx,sz=a.sz;
     const Vec up=Vec{-sx,1,-sz}*(1.f/sqrtf(1+sx*sx+sz*sz));
     const Vec across=Vec{1,sx,0}*(1.f/sqrtf(1+sx*sx));
     // Uniform scaling near contact keeps the uphill edge below the teeth.
-    const float size=float(fmin(1.,a.gap/radius));
+    const float rise=radius*sqrtf(fmaxf(0.f,1.f-up.y*up.y))+Ring::top*up.y;
+    const float size=float(fmin(1.,a.gap/(rise+.001f)));
     t.pose.x=across*size;
     t.pose.y=up*size;
     t.pose.z=across.cross(up)*size;
@@ -227,8 +242,10 @@ struct Surface {
     float twist=0;
 };
 inline bool place(Item& item,unsigned first,uintptr_t m,const Target& target){
+    if(item.range==first+2){item.range=uint16_t(first+1);return false;}
     if(item.range!=first)return false;
     if(target.machine && m==target.machine){
+        item.range=uint16_t(first+(target.rock?2:0));
         item.pose=target.pose;
         const float neutral[3]={1,1,1};
         memcpy(item.paint,neutral,sizeof neutral);

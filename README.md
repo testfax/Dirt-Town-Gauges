@@ -1,8 +1,8 @@
-# DirtTownGauges 1.0.0
+# DirtTownGauges 1.1.0
 
-[Extract into mods](downloads/DirtTownGauges-1.0.0-ExtractToMods.zip?raw=1) · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install)
+[Extract into mods](downloads/DirtTownGauges_1.1.0.zip?raw=1) · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install)
 
-This package renumbers the 2.9.3 build as 1.0.0. It includes the hauler volume fix and per-machine switch settings. If you have a 2.x build installed, close the game and replace the existing mod files to switch to this version.
+Version 1.1.0 adds a second cab screen page to the stock excavator. Use **Left Alt + Page Down** for compaction and hydraulics. **Left Alt + Page Up** returns to the digging display. Existing key assignments carry over. Close the game and replace the DLL and manifest together.
 
 ## Returning to the cab
 
@@ -10,7 +10,7 @@ During the current job, each machine remembers its own Gauges settings when you 
 
 | Machine | Settings restored on entry |
 | --- | --- |
-| Excavator | Depth Perception and the manual Lock Tilt & Turn setting for the same tiltrotator |
+| Excavator | Screen page, Depth Perception and the manual Lock Tilt & Turn setting for the same tiltrotator |
 | Large wheel loader | Bucket Auto Level or Angle Hold and its saved angle for the same tool |
 | Articulated hauler | Auto Dump and the selected tonnes per second, even if the switch is off |
 
@@ -109,9 +109,29 @@ Open **Controls → Excavator → Switches** to bind a keyboard, controller or j
 
 | Switch | Default | Action |
 | --- | --- | --- |
-| Depth Perception | Left Alt + P | Toggle the pale-yellow ring below the active attachment. |
+| Depth Perception | Left Alt + P | Toggle the raised ring below the active attachment. |
 | Reset Tilt & Turn | Left Alt + R | Return the fitted tiltrotator to 0° on both axes with one press. |
 | Lock Tilt & Turn | Left Alt + T | Hold the current tilt and turn. Press again to restore manual control. |
+| Screen Page Previous | Left Alt + Page Up | Go back one page. |
+| Screen Page Next | Left Alt + Page Down | Go forward one page. |
+
+Both switches wrap between the two pages. Assign them independently of Depth Perception or the tiltrotator. The excavator and hauler have separate controls, so using these keys in an excavator leaves the hauler's dump rate unchanged.
+
+### Page 2 · Compaction and hydraulics
+
+![Page two rendered offline with sample values](docs/Excavator-Page-2.svg)
+
+**Left Track** and **Right Track** average the soil cells under each track’s rollers. **Bucket Floor** spans the row below them. Its label stays visible, and its value shows `-.-` until the flat underside presses against soil for five sampled ticks on the Planing Bucket or three on other buckets. Lifting the floor clears its reading immediately. A genuine zero shows `0%`.
+
+Each sample averages the soil cells supporting the flat underside, counting each cell once. Contact on the curved back, sides, teeth or cutting edge is excluded, as are rocks and other vehicles. The floor percentage updates at most once every 100 ms using the median of the latest three to five samples. Changing the tool, leaving the seat or switching pages starts a fresh reading.
+
+The Planing Bucket has a long, sloped underside. Gauges measures along it from the heel to the lip and excludes the last 8 cm at the cutting edge. The Digging and Rock buckets retain their existing tooth clearance. Replacement buckets need a compatible shell profile and pose. The floor shows `-.-` with a rock claw, a breaker, a detached tool or unavailable contact data. The track and hydraulic readings continue. Gauges reads existing soil compaction and works independently of experimental physics.
+
+**Hydraulics** shows the game's `rams_kept` ratios for slew, boom, stick, bucket and thumb, plus shared pump flow. These percentages describe hydraulic response. The game does not supply a pressure reading in PSI or bar through these fields. Green starts at 80%, yellow covers 60% to below 80%, and red is below 60%. Gray dashes indicate an unavailable reading. Incline and rollover alerts remain visible on either page.
+
+Page 2 refreshes on entry, when the attachment changes and every 100 ms while selected. An idle bucket checks for a new press about every 33 ms. During contact and for 100 ms afterward the gauge checks every tick. Only live, loaded soil contacts can produce a floor percentage. The cache stores up to 32 distinct cell values between refreshes. Page 1 skips these queries. The startup log reports `Excavator pages=1` along with the available readings. To regenerate the example above, compile `tests/page_preview.cpp` as C++17 with `src` on the include path and redirect its output to the SVG file.
+
+### Page 1 · Digging and status
 
 The cab shows larger depth and tonnage readings. **Depth Perception** and **Lock Tilt & Turn** have separate full-width rows. The second row appears only with a fitted tiltrotator. The rows use the upper part of the digging diagram area. **On** is green and **Off** is red. Depth Perception stays on while the ring hides during digging.
 
@@ -131,17 +151,21 @@ For a quick check, turn the tiltrotator to one side, engage the lock and move bo
 
 The ring sits below the bucket teeth, the midpoint between the claw jaws or the breaker chisel. For the claw, the lower jaw determines clearance. Other attachments use the game’s own tip position. The mod also uses that position when the special tool geometry is unavailable.
 
-The ring lies flat on the ground. It appears oval from the cab and round when you look straight down at level ground. On solid terrain the ring follows a single plane based on the local grade. Over a deep pile it stays level at the estimated top of the loose material. A 2.5 cm offset helps keep the ring visible without flicker. The ring uses the Escape menu’s pale yellow (`#EFE0A6`). At full size it spans 32 cm. It shrinks near the surface to fit beneath the tool.
+The 32 cm ring follows the local grade or the top of a loose pile. Its dark rim is 3.4 cm tall at full size so it has a visible edge from a low cab angle. Its face is pale yellow on dirt and loose grains. On a solid boulder, the ring turns black and follows the upper face directly below the tool. This applies to solid rock bodies of any color, including breakable white rocks. After a rock turns to loose gravel, the ring returns to the pale-yellow style. Rocks gripped by your claw are excluded.
+
+Gauges checks up to 96 rock records plus 12 retained candidates per 50 ms refresh. It tests at most 12 nearby shapes under the current tip. A large rock field can take several refreshes to find a new target. The mesh is still part of the 3D scene, so terrain and objects between the camera and the ring can block it. If the rock layout changes, the ground and loose-pile marker still work independently.
 
 **While digging**, the ring hides when the game reports bucket cutting force or the tool tips come within 6 cm of the estimated ground or loose pile. It returns after cutting stops and the tips clear the surface by more than 8 cm. The 2 cm difference helps prevent flicker. You can carry a full bucket and still see the ring. The switch stays on throughout the dig.
 
-The GPU draws a fixed mesh. The CPU updates its placement and orientation. With the switch off or during active cutting, the marker skips terrain and grain queries. Otherwise, terrain samples are cached until the tool enters another cell or 50 ms elapse. Moving the camera leaves the ring’s position and orientation in the world unchanged.
+The GPU draws a fixed mesh. The CPU updates its placement and orientation. With the switch off or during active cutting, the marker skips terrain, grain and rock queries. Otherwise, terrain samples are cached until the tool enters another cell or 50 ms elapse. Moving the camera leaves the ring’s position and orientation in the world unchanged.
 
 The mod samples nine neighboring cells on the stock grid and reads at most 1,536 local grain records per update. Tagged cargo and loads separated from the pile by an air gap are excluded. The estimate refreshes after 2.5 cm of travel or 50 ms. Sharp edges, very dense piles, falling material and camera obstructions can affect visibility. If the grain index is unavailable the mod uses terrain height. If the cutting-force reading is unavailable the mod uses clearance alone.
 
 ### Check the installation
 
-Open Controls and look in `mods/modloader.log` for `Registered Excavator / Switches / Depth Perception` and `Controls menu read Depth Perception`. Look for `Depth Perception surface: terrain and local loose grains` and `Depth Perception ground ring and auto-hide ready. Cutting force=1 tool geometry=1.` on startup. The line `Excavator attachment tips=1 held rock mass=1.` confirms both attachment layouts were recognized. Enter the stock excavator and check for `Excavator cab submitted`. With the attachment lifted clear of the dirt, turn the switch on and check for `Depth Perception submitted the pale-yellow ground ring`. The log confirms submission. Verify visibility and frame pacing in the running game.
+At startup, Gauges checks either the stock drawing routine or Mod Loader’s copy and the destination of its event handler. It keeps the excavator’s original call target so other mods continue to receive the event. This check runs once. Look for `Depth Perception draw path: game` or `Depth Perception draw path: Mod Loader draw_item`. If the ring cannot start, Gauges skips its switch and logs `Depth Perception checks` with the status of each prerequisite. Keep your bindings file intact.
+
+Open Controls and look in `mods/modloader.log` for `Registered Excavator / Switches / Depth Perception` and `Controls menu read Depth Perception`. Look for `Depth Perception surface: terrain and local loose grains` and `Depth Perception ground ring and auto-hide ready. Cutting force=1 tool geometry=1.` on startup. The line `Excavator attachment tips=1 held rock mass=1.` confirms both attachment layouts were recognized. Enter the stock excavator and check for `Excavator cab submitted`. Look for `Rock surfaces=1` on startup. With the attachment lifted clear of the dirt, turn the switch on and check for `Depth Perception submitted the raised ground ring`. The log confirms submission. Verify visibility and frame pacing in the running game.
 
 ## Stock crawler dozer
 
@@ -217,10 +241,10 @@ Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTown
 
 Choose one installation method for the `mods` folder beside `dirttown.exe`.
 
-- **Extract** `DirtTownGauges-1.0.0-ExtractToMods.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Extract** `DirtTownGauges_1.1.0.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
 - **Leave zipped** by placing `DirtTownGauges.zip` directly in `mods`. An extracted folder takes priority over a ZIP.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v1.0.0` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v1.1.0` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
 For the stock dozer, look for `Stock dozer instruments ready` on startup, `Stock dozer shelf fitted` when its model loads and `Stock dozer gauges submitted` on the first successful draw. The last line identifies which mount was used. It confirms the draw request. In the cab, check that all three instruments sit clear of the grade screen.
 
