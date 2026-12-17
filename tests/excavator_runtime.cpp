@@ -6,6 +6,8 @@
 #include <cstdarg>
 #include "controls.hpp"
 #include "excavator.hpp"
+#include "rock_surface.hpp"
+#include "excavator_page.hpp"
 #include "preferences.hpp"
 #include "rotator.hpp"
 using namespace bucket;
@@ -28,7 +30,7 @@ struct Api {
     int Simulator(uintptr_t,uintptr_t){return sim;}
     uintptr_t current;uintptr_t Controlled(uintptr_t){return current;}void Log(const char*,const char* s,...){puts(s);}} fake,*ml=&fake;
 const char* MOD="test";
-struct Input {bool value;bool pressed(){bool v=value;value=false;return v;}}actions[8];
+struct Input {bool value;bool pressed(){bool v=value;value=false;return v;}}actions[10];
 #include "rotator_runtime.hpp"
 #include "excavator_runtime.hpp"
 namespace digger {
@@ -40,7 +42,20 @@ uintptr_t scene=uintptr_t(raw),m=uintptr_t(machine),tool=uintptr_t(attachment);
 int n=0;
 float terrain(uintptr_t site,float x,float z){assert(site==scene);n++;return 25.f+.4f*x-.3f*z;}
 uintptr_t selectMachine(uintptr_t site,uintptr_t machine){return site==scene?machine:0;}
-void finish(uintptr_t,Item*,unsigned){}
+unsigned poseReads=0,finished=0;
+blade::Span variants[5]{};
+double rockX=12.5;
+Pose* bodyPose(Pose* pose,uintptr_t physics,uint32_t id){
+    ++poseReads;
+    assert(physics==scene+0x4a20 && !(uintptr_t(pose)&31));
+    *pose={};
+    pose->x={1,0,0};pose->y={0,1,0};pose->z={0,0,1};
+    pose->position[0]=id<4?rockX:10000.;
+    pose->position[1]=id==2?30.:27.;
+    pose->position[2]=19.25;
+    return pose;
+}
+void finish(uintptr_t,Item*,unsigned){++finished;}
 int texts=0,lines=0;
 int stateCalls=0;
 bool on=false,automatic=false;
@@ -69,6 +84,7 @@ uint64_t size(void*,float s,float,float,const char* str,const char*,const char**
 template<class T>void put(uintptr_t b,size_t i,T v){memcpy((void*)(b+i),&v,sizeof(v));}
 #include "fixtures.hpp"
 #include "tiltrotator.hpp"
+#include "screen_pages.hpp"
 int main(){mockFields(layout);
   game=uintptr_t(terrain)-0x100000;auto& p=layout.excavator;
   p.table=10;p.tool=0x1a20;p.kg=0x1200;p.ground=uintptr_t(terrain)-game;
@@ -95,10 +111,10 @@ int main(){mockFields(layout);
   put(m,0,game+p.table);put(m,layout.stock.classSource,ItemId{"excavator_3",11});put(m,p.tool,tool);put(tool,8,blade::Path{"excavator_own_bucket",20});put(tool,p.kg,1740.f);
   put(m,0x1164,0.f);put(m,0x1174,1.f);put(m,0x1184,0.f);
   put(m,0x1960,Position{12,36,19});
-  LiveMesh mesh{};LivePart parts[5]{};uint8_t ranges[50*44]{};
+  LiveMesh mesh{};LivePart parts[5]{};uint8_t ranges[51*44]{};
   parts[4].name=tag;parts[4].len=strlen(tag);
   mesh.parts=parts;mesh.partEnd=parts+5;mesh.ranges=ranges;mesh.rangeEnd=ranges+sizeof ranges;
-  put(uintptr_t(ranges),48*44,4u);put(uintptr_t(ranges),49*44,4u);
+  put(uintptr_t(ranges),48*44,4u);put(uintptr_t(ranges),49*44,4u);put(uintptr_t(ranges),50*44,4u);
   put(m,0x588,&mesh);ml->current=m;
   digger::markerReady=true;digger::mountLog=1;digger::oldItem=(void*)finish;
   digger::oldClip=(void*)clip;digger::enlarged=true;
@@ -118,6 +134,7 @@ int main(){mockFields(layout);
   };
   for(int i=0;i<10000;i++){now+=16;digger::tick(scene);}assert(n==0 && !digger::ground.pile.world);
   auto item=[](){Item a{};a.range=48;a.rest[0]=10;digger::item(m,&a,0);return a;};
+  Item spare{};spare.range=50;spare.rest[0]=10;digger::item(m,&spare,0);assert(spare.range==49);
   assert(item().range==49);
   actions[2].value=true;digger::tick(scene);
   assert(item().range==48 && item().pose.position[0]==12 && item().pose.position[2]==19 && n==4);
@@ -185,7 +202,7 @@ int main(){mockFields(layout);
   const auto claw=uintptr_t(clawBytes),g=uintptr_t(clawSpec),world=uintptr_t(worldBytes);
   put(claw,0xff0,g);put(g,0x1200,uint8_t(1));
   put(claw,0x13f8,uintptr_t(0x10000));put(claw,0x125c,91u);
-  put(scene,0x4a48,world);
+  put(scene,0x4a48,world);put(world,0x38,world);
   ToolBox jaw[]={{{0,0,.2f},{.1f,.1f,.1f},0},{{-.25f,.25f,1},{.15f,.1f,.5f},0},
                  {{.75f,.25f,1},{.15f,.1f,.5f},0}};
   for(unsigned i=0;i<2;++i){
@@ -225,6 +242,70 @@ int main(){mockFields(layout);
   put(world,0x1d0,span(joints,sizeof joints[0]));assert(load()==0);
   put(claw,p.kg,835.f);assert(load()==84);
   actions[2].value=true;digger::tick(scene);assert(item().range==48);
+  // Feed the real tick and draw callbacks a nearby rock, a higher held
+  // rock and a distant one. Start with the ring directly over the lower one.
+  Face faces[]={{{1,0,0},1},{{-1,0,0},1},{{0,1,0},1},{{0,-1,0},1},{{0,0,1},1},{{0,0,-1},1}};
+  variants[2]=span(faces,sizeof faces);
+  p.rock={0x4a20,uint32_t(uintptr_t(bodyPose)-game),uint32_t(uintptr_t(variants)-game),16,0x70,0x78,0x90};
+  assert(game+p.rock.pose==uintptr_t(bodyPose) && game+p.rock.variants==uintptr_t(variants));
+  for(auto& stone:stones){
+      put(uintptr_t(stone),16,Vec{.7f,.6f,.7f});
+      put(uintptr_t(stone),0x70,7u);
+  }
+  put(world,0x1d0,span(joints,sizeof joints));
+  now+=50;digger::tick(scene);
+  const unsigned oldDraw=finished;
+  const auto onStone=item();
+  assert(finished==oldDraw+1 && onStone.range==50 && fabs(onStone.pose.position[1]-27.625)<1e-5);
+  assert(poseReads==3);
+  spare.range=50;digger::item(m,&spare,0);assert(spare.range==49);
+  // Releasing the upper rock makes it the new highest surface without
+  // waiting on the pose cache. Re-gripping removes it again.
+  put(world,0x1d0,span(joints,sizeof joints[0]));
+  digger::tick(scene);assert(item().range==50 && fabs(item().pose.position[1]-30.625)<1e-5);
+  put(world,0x1d0,span(joints,sizeof joints));digger::tick(scene);
+  assert(poseReads==3 && fabs(item().pose.position[1]-27.625)<1e-5);
+  // A fragment's own sloped hull supersedes the scaled unit shape.
+  Face piece[6];memcpy(piece,faces,sizeof piece);piece[2]={{-.5f,1,0},.4f};
+  put(uintptr_t(stones[2]),0x78,span(piece,sizeof piece));
+  put(uintptr_t(stones[2]),0x90,span(piece,sizeof piece));
+  digger::tick(scene);
+  assert(item().range==50 && fabs(item().pose.position[1]-27.425)<1.e-5 && item().pose.x.y>.44f);
+  piece[2].distance=NAN;digger::tick(scene);assert(item().range==48);
+  piece[2].distance=.4f;
+  rockX=18;now+=50;digger::tick(scene);assert(item().range==48);
+  rockX=12.5;now+=50;digger::tick(scene);assert(item().range==50);
+  // Replacement body, removal, break-up and switch-off invalidate hits.
+  put(uintptr_t(stones[2]),0,0x800003u);digger::tick(scene);assert(item().range==48);
+  bind(0x11590,nullptr,0);digger::tick(scene);assert(item().range==48 && item().pose.position[1]<26);
+  // With more than two batches, the current hit survives every slice.
+  static uint8_t many[241][0x480]{};
+  for(unsigned i=0;i<241;++i){
+      put(uintptr_t(many[i]),0,i+5);
+      put(uintptr_t(many[i]),16,Vec{.7f,.6f,.7f});
+      put(uintptr_t(many[i]),0x70,7u);
+  }
+  put(uintptr_t(many[2]),0,3u);
+  bind(0x11590,many,sizeof many);
+  for(unsigned i=0;i<1000;++i){
+      const unsigned prior=poseReads;
+      now+=50;digger::tick(scene);
+      assert(item().range==50 && poseReads-prior<=RockSurface::batch+RockSurface::limit);
+      const unsigned sampled=poseReads;
+      now+=10;digger::tick(scene);assert(item().range==50 && poseReads==sampled);
+  }
+  // Reallocating a pile must not lose a still-valid hit between slices.
+  for(unsigned i=0;i<30;++i){
+      bind(0x11590,many,sizeof many-i*0x480);now+=10;digger::tick(scene);assert(item().range==50);
+  }
+  actions[2].value=true;digger::tick(scene);
+  const unsigned stopped=poseReads;
+  for(int i=0;i<100;++i){now+=50;digger::tick(scene);assert(item().range==49);}
+  assert(poseReads==stopped);
+  actions[2].value=true;digger::tick(scene);assert(item().range==50);
+  bind(0x11590,nullptr,0);digger::tick(scene);assert(item().range==48);
+  p.rock={};
+  puts("PASS. Black ring on stock and fractured rocks, grip exclusion, movement, stale IDs, removal, draw chaining and 1000 bounded scans.");
   // Generic attachment without a bucket token or load box, then detach.
   put(m,p.tool,other);put(spec,0xab8,uint8_t(0));put(spec,0x1300,0.f);
   put(other,p.kg,2525.f);digger::tick(scene);
@@ -244,6 +325,7 @@ int main(){mockFields(layout);
   ml->current=uintptr_t(otherCab);digger::tick(scene);checkStatus(false,ml->current);
   ml->current=m;digger::tick(scene);checkStatus(true,m);
   actions[2].value=true;digger::tick(scene);checkStatus(false,m);
+  pageTest::run();
   rotorTest::run();rotorTest::motion();
   puts("PASS native callback simulation. 20,000 disabled updates, zero terrain or pile queries. Ground clods separated from the load. Hide on cut or burial, lift, ground placement, switch off while buried, swap to custom scoop, hammer, detach, reattach, toggle, exit seat.");
 }
