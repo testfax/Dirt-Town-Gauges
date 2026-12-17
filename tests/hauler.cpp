@@ -14,7 +14,9 @@ template<typename T,size_t N>blade::Span span(T(&a)[N]){
     return {uintptr_t(a),uintptr_t(a)+sizeof a,uintptr_t(a)+sizeof a};
 }
 void near(double a,double b,double eps=.0001){assert(fabs(a-b)<eps);}
-static uint8_t site[0x19000]{},rig[0x2000]{},spec[0xa00]{},containers[0x340*2]{};
+static uint8_t site[0x29000]{},rig[0x2000]{},spec[0xa00]{},containers[0x340*2]{};
+static uint32_t grains[2][countersPerBed]{};
+static uint8_t materials[16][0x170]{};
 static float cell[512][8]{};
 static double extra[]={.25,.75};
 static float loads[]={56892,47574,14306,22115,14025,22140};
@@ -96,6 +98,8 @@ void telemetry(){
     put(m+0x1158,s);put(m+0x1168,20u);
     put(s+0x814,45.f);
     put(s+0x860,Box{1,1,0,.25f,2,2,-2,-2,.5f,0});
+    put(w+layout.hauler.f.counts,span(grains));
+    put(w+layout.hauler.f.materials,span(materials));
     put(w+0x16000,span(containers));put(m+0xfe0,1);
     put(r+16,.25f);put(r+20,.25f);put(r+32,span(cell));put(r+0x88,span(extra));
     cell[0][0]=500;cell[0][4]=1;cell[0][5]=1;cell[1][6]=2;cell[1][7]=4;
@@ -140,8 +144,8 @@ void telemetry(){
     v=sample(3000);near(v.tonnes,3.1);near(v.rate,0);near(v.km,.0005,.000001);
     put(m+0x1394,1.5f*rad);put(m+0x13ac,1000.f);
     v=sample(3100);near(v.tonnes,11.6);
-    put(m+0x13ac,0.f);v=sample(3150);near(v.tonnes,11.6);
-    put(m+0x13ac,14000.f);v=sample(3200);
+    put(m+0x13ac,0.f);v=sample(3150);near(v.tonnes,11.6);near(v.volume,0);near(v.free,16);
+    put(m+0x13ac,14000.f);v=sample(3200);near(v.volume,2);near(v.free,14);
     put(m+0x1394,30*rad);put(m+0x13ac,0.f);
     v=sample(3300);near(v.tonnes,25.6);near(v.hourly,25.6*3600/.9,.02);
     put(m+0x1168,22u);v=sample(3400);near(v.tonnes,0);
@@ -158,11 +162,76 @@ void reset(){
         a.pose.x.x=a.pose.y.y=a.pose.z.z=1;
     }
 }
+void bedVolume(){
+    Fleet fleet{};
+    hauler::Profile profile{1,1,1,true,true};
+    // Reuse the telemetry rig, with a 16 m3 bed. Check the actual display
+    // digits in both rows, including the unavailable-reading glyphs.
+    put(m+0x1394,0.f);put(m+0xfe0,1);
+    memset(cell,0,sizeof cell);extra[0]=extra[1]=0;
+    auto sample=[&](unsigned now,float kg,float used,float remaining){
+        Readout v{};
+        put(w+0x16d44,now);put(m+0x13ac,kg);
+        assert(fleet.update(w,m,now,profile,v));
+        near(v.volume,used);near(v.free,remaining);
+        auto frame=display(m,v);
+        auto row=[&](float y,float expected){
+            unsigned n=expected>=0?unsigned(expected*10+.5f):0;
+            unsigned j=0;
+            for(const auto& a:frame.sprites)if(a.station==Body && a.offset.y==y){
+                auto symbol=expected<0?unsigned(j<=2?Dash:Hidden):
+                    (j<2 || n?unsigned(Zero)+n%10:unsigned(Hidden));
+                assert(a.shape==symbol);
+                n/=10;++j;
+            }
+            assert(j==4);
+        };
+        row(65,used);row(92,remaining);
+    };
+    grains[0][0]=16000; // Different truck must not contribute.
+    sample(100,0,0,16);
+    grains[1][0]=800;grains[1][15]=400;
+    sample(150,2300,1.5f,14.5f);
+    grains[1][0]=grains[1][15]=0;
+    extra[0]=1;cell[0][4]=8; // settled, unchanged total
+    sample(400,2300,1.5f,14.5f);
+    grains[1][2]=2800;
+    sample(650,8100,5,11);
+    grains[1][2]=12400;
+    sample(900,27000,17,0);
+    put(m+0x1394,33*rad);
+    grains[1][2]=400;
+    sample(1150,3100,2,14);
+    sample(1200,0,0,16); // stale grain and record data during unloading
+    sample(1250,.49f,0,16);
+    put(m+0x1394,0.f);grains[1][2]=0;
+    sample(1300,2200,1.5f,14.5f);
+    put(m+0xfe0,0);sample(1350,30000,20,0);
+    put(m+0xfe0,1);sample(1400,2200,1.5f,14.5f);
+    auto bad=span(grains);bad.end-=4;
+    put(w+layout.hauler.f.counts,bad);
+    sample(1650,2200,-1,-1);
+    sample(1700,0,0,16);
+    put(w+layout.hauler.f.counts,blade::Span{});
+    sample(1750,2200,1.5f,14.5f);
+    extra[0]=0;cell[0][4]=0;
+    sample(2000,1800,-1,-1);
+    put(w+layout.hauler.f.counts,span(grains));
+    grains[1][1]=800;sample(2250,1800,1,15);
+    put(m+0x1158,uintptr_t(0));sample(2300,1800,1,-1);
+    put(m+0x1158,uintptr_t(spec));sample(2350,1800,1,15);
+    profile.volume=false;sample(2400,1800,-1,-1);
+    sample(2450,0,0,16);
+    puts("PASS. Volume and Remaining digits through loose loading, settling, mixed loads, overfill, partial dump, empty, refill, bed switch and unavailable data.");
+}
 void drawings(){
     reset();auto invalid=display(0,{});
     assert(invalid.used==slots);
     group[4].range=12;
     assert(!present(35,&list,0,mt,invalid) && group[2].pose.position[0]==0);
+    reset();
+    assert(present(35,&list,2,mt,display(0,{}),false));
+    for(unsigned j=0;j<slots;j++)assert(group[j+2].range==35+Hidden);
     group[1].range=201;group[slots+2].range=202;
     static Readout v;
     for(int i=0;i<=800;i++){
@@ -214,6 +283,7 @@ void cost(){
     Fleet fleet;
     hauler::Profile profile{1,1,1,true,true};
     View frame{};
+    put(m+0x13ac,5000.f);
     bench("Active sample + gauge preparation including 512 cells every fifth update",100000,[&](int i){
         Readout v{};
         put(m+0x1394,(i%50)*rad);
@@ -227,4 +297,5 @@ void cost(){
     puts("Host-only timing excludes native mesh emission, engine draw submission, locks and GPU work.");
 }
 }
-int main(){rigTests();telemetry();drawings();cost();}
+#include "fixtures.hpp"
+int main(){mockFields(layout);rigTests();telemetry();bedVolume();drawings();cost();}

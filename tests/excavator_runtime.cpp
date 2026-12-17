@@ -6,6 +6,8 @@
 #include <cstdarg>
 #include "controls.hpp"
 #include "excavator.hpp"
+#include "preferences.hpp"
+#include "rotator.hpp"
 using namespace bucket;
 #define __try try
 #define __except(x) catch(...)
@@ -20,10 +22,18 @@ void ReleaseSRWLockShared(int*){}
 uint64_t now=0;
 uint64_t GetTickCount64(){return now;}
 uintptr_t game;
-struct Api {uintptr_t current;uintptr_t Controlled(uintptr_t){return current;}void Log(const char*,const char* s,...){puts(s);}} fake,*ml=&fake;
+struct Api {
+    int local=0,sim=0,online=0;
+    int Session(int* p){*p=local;return online;}
+    int Simulator(uintptr_t,uintptr_t){return sim;}
+    uintptr_t current;uintptr_t Controlled(uintptr_t){return current;}void Log(const char*,const char* s,...){puts(s);}} fake,*ml=&fake;
 const char* MOD="test";
-struct Input {bool value;bool pressed(){bool v=value;value=false;return v;}}actions[3];
+struct Input {bool value;bool pressed(){bool v=value;value=false;return v;}}actions[8];
+#include "rotator_runtime.hpp"
 #include "excavator_runtime.hpp"
+namespace digger {
+void tick(uintptr_t site){tick(site,site && read<int>(site+layout.playerMode)==2?ml->Controlled(site):0);}
+}
 using namespace bucket::excavator;
 uint8_t raw[0x26000]{},machine[0x2050]{},attachment[0x2000]{};
 uintptr_t scene=uintptr_t(raw),m=uintptr_t(machine),tool=uintptr_t(attachment);
@@ -32,11 +42,34 @@ float terrain(uintptr_t site,float x,float z){assert(site==scene);n++;return 25.
 uintptr_t selectMachine(uintptr_t site,uintptr_t machine){return site==scene?machine:0;}
 void finish(uintptr_t,Item*,unsigned){}
 int texts=0,lines=0;
-void add(void*,void*,float,const Point*,Color,const char* str,const char*,float,const void*){puts(str);texts++;}
+int stateCalls=0;
+bool on=false,automatic=false;
+float clipY=0;
+void clip(void*,const Point* a,const Point* b,bool intersect){
+    assert(a->x==0 && b->x==504 && b->y==520 && intersect);clipY=a->y;
+}
+void checkChart(float y){
+    Point a{0,100},b{504,520};
+    digger::diagramClip((void*)1,&a,&b,true);
+    assert(clipY==y && a.y==100);
+    a.y=99;digger::diagramClip((void*)1,&a,&b,true);assert(clipY==99);
+}
+void add(void*,void*,float,const Point* pos,Color c,const char* str,const char*,float,const void*){
+    if(!strcmp(str,"On") || !strcmp(str,"Off") || !strcmp(str,"Auto")){
+        automatic=!strcmp(str,"Auto");
+        on=!strcmp(str,"On");
+        assert(c==(automatic?rgb(0xffdf34):on?rgb(0x48fa87):rgb(0xff5143)));
+        assert(pos->y==99 || pos->y==140 || pos->y==68);
+        stateCalls++;
+    }
+    texts++;
+}
 void line(void*,const Point*,const Point*,Color,float){lines++;}
 uint64_t size(void*,float s,float,float,const char* str,const char*,const char**){Point p{.58f*s*strlen(str),s};uint64_t k;memcpy(&k,&p,8);return k;}
 template<class T>void put(uintptr_t b,size_t i,T v){memcpy((void*)(b+i),&v,sizeof(v));}
-int main(){
+#include "fixtures.hpp"
+#include "tiltrotator.hpp"
+int main(){mockFields(layout);
   game=uintptr_t(terrain)-0x100000;auto& p=layout.excavator;
   p.table=10;p.tool=0x1a20;p.kg=0x1200;p.ground=uintptr_t(terrain)-game;
   p.line=uintptr_t(line)-game;p.measure=uintptr_t(size)-game;
@@ -59,7 +92,7 @@ int main(){
   };
   bind(0x25b88,heads,sizeof heads);bind(0x25ba0,links,sizeof links);
   bind(p.grains,grains,sizeof grains);
-  put(m,0,game+p.table);put(m,p.tool,tool);put(tool,8,blade::Path{"excavator_own_bucket",20});put(tool,p.kg,1740.f);
+  put(m,0,game+p.table);put(m,layout.stock.classSource,ItemId{"excavator_3",11});put(m,p.tool,tool);put(tool,8,blade::Path{"excavator_own_bucket",20});put(tool,p.kg,1740.f);
   put(m,0x1164,0.f);put(m,0x1174,1.f);put(m,0x1184,0.f);
   put(m,0x1960,Position{12,36,19});
   LiveMesh mesh{};LivePart parts[5]{};uint8_t ranges[50*44]{};
@@ -68,30 +101,45 @@ int main(){
   put(uintptr_t(ranges),48*44,4u);put(uintptr_t(ranges),49*44,4u);
   put(m,0x588,&mesh);ml->current=m;
   digger::markerReady=true;digger::mountLog=1;digger::oldItem=(void*)finish;
+  digger::oldClip=(void*)clip;digger::enlarged=true;
   digger::screenReady=true;digger::oldSource=(void*)selectMachine;
   for(auto& x:digger::oldText)x=(void*)add;
   assert(digger::identify(scene,m)==m && digger::cab.hundredths==174);
   Point pos{};
   for(auto fun:{digger::text<0>,digger::text<1>,digger::text<2>,digger::text<3>})
     fun((void*)1,(void*)2,24,&pos,0,texts?"-1.17":"DEPTH",nullptr,0,nullptr);
-  assert(texts==6 && lines==13);
+  checkChart(144);
+  assert(texts==8 && lines==14 && stateCalls==1 && !on);
+  auto checkStatus=[&](bool expected,uintptr_t vehicle){
+      int calls=stateCalls;
+      assert(digger::identify(scene,vehicle)==vehicle);
+      digger::text<1>((void*)1,(void*)2,24,&pos,0,"-1.17",nullptr,0,nullptr);
+      assert(stateCalls==calls+1 && expected==on);
+  };
   for(int i=0;i<10000;i++){now+=16;digger::tick(scene);}assert(n==0 && !digger::ground.pile.world);
   auto item=[](){Item a{};a.range=48;a.rest[0]=10;digger::item(m,&a,0);return a;};
   assert(item().range==49);
   actions[2].value=true;digger::tick(scene);
   assert(item().range==48 && item().pose.position[0]==12 && item().pose.position[2]==19 && n==4);
+  checkStatus(true,m);
+  uint8_t otherCab[sizeof machine]{};
+  memcpy(otherCab,machine,sizeof machine);
+  checkStatus(false,uintptr_t(otherCab));
+  checkStatus(true,m);
   assert(digger::ground.pile.visited==4 && digger::ground.pile.cached.raised);
   assert(item().pose.position[1]>24.43 && item().pose.position[1]<24.50);
   for(int i=0;i<10000;i++){now+=16;digger::tick(scene);}
   assert(n==10004);
   put(m,0x1960,Position{12,24.15,19});digger::tick(scene);
-  assert(!digger::target.machine && item().range==49 && digger::enabled);
+  assert(!digger::target.machine && item().range==49 && (digger::enabledMachine()==m));
+  checkStatus(true,m);
   put(m,0x1960,Position{12,26,19});digger::tick(scene);
-  assert(item().range==48 && digger::enabled);
+  assert(item().range==48 && (digger::enabledMachine()==m));
   put(m,p.cutForce,20937.f);
   int before=n;
-  for(int i=0;i<120;i++){now+=16;digger::tick(scene);assert(item().range==49 && digger::enabled);}
+  for(int i=0;i<120;i++){now+=16;digger::tick(scene);assert(item().range==49 && (digger::enabledMachine()==m));}
   assert(n==before && digger::identify(scene,m)==m && digger::cab.hundredths==174);
+  checkStatus(true,m);
   put(m,p.cutForce,0.f);digger::tick(scene);
   assert(item().range==48 && n==before+4);
   assert(item().pose.position[0]==12 && item().pose.position[2]==19);
@@ -100,8 +148,8 @@ int main(){
   assert(item().range==49);
   actions[2].value=true;digger::tick(scene);
   put(m,0x1960,Position{12,26,19});digger::tick(scene);
-  assert(item().range==49 && !digger::enabled);
-  actions[2].value=true;digger::tick(scene);assert(item().range==48 && digger::enabled);
+  assert(item().range==49 && !(digger::enabledMachine()==m));
+  actions[2].value=true;digger::tick(scene);assert(item().range==48 && (digger::enabledMachine()==m));
   uint8_t second[0x1300]{},shape[0x1400]{};
   auto other=uintptr_t(second),spec=uintptr_t(shape);
   put(other,8,blade::Path{"wide_scoop",10});put(other,0xff0,spec);put(other,p.kg,3420.f);
@@ -129,7 +177,7 @@ int main(){
   put(other,0x1060,pose(13,34,20));digger::tick(scene);
   assert(load()==0 && item().range==48 && item().pose.position[0]==13.25 && item().pose.position[2]==20.5);
   put(other,0x1060,pose(13,25,20));digger::tick(scene);
-  assert(item().range==49 && digger::enabled && load()==0);
+  assert(item().range==49 && (digger::enabledMachine()==m) && load()==0);
   put(other,0x1060,pose(13,34,20));digger::tick(scene);assert(item().range==48);
   // Real IDs include generation bits. Model a second claw, a duplicate
   // constraint, two caught rocks, and an unrelated heavier rock nearby.
@@ -158,9 +206,9 @@ int main(){
   put(claw,0x1340,Pose{});digger::tick(scene);
   assert(item().range==48 && item().pose.position[0]==12.01 && item().pose.position[2]==19.01);
   put(claw,0x1340,pose(13,33,19));digger::tick(scene);assert(item().pose.position[0]==12.5);
-  put(claw,0x12e0,pose(12,25,19));digger::tick(scene);assert(item().range==49 && digger::enabled);
+  put(claw,0x12e0,pose(12,25,19));digger::tick(scene);assert(item().range==49 && (digger::enabledMachine()==m));
   put(claw,0x12e0,pose(12,33,19));digger::tick(scene);assert(item().range==48);
-  actions[2].value=true;digger::tick(scene);assert(!digger::enabled);
+  actions[2].value=true;digger::tick(scene);assert(!(digger::enabledMachine()==m));
   int after=n;
   for(unsigned i=1;i<=4;++i){
       put(world,0x1d0,span(joints,sizeof joints[0]*i));
@@ -184,10 +232,18 @@ int main(){
   put(m,p.cutForce,0.f);
   puts("PASS breaker, moving claw, switch off, grip isolation, release, stale IDs, double counting and generic payload.");
   put(m,p.tool,uintptr_t(0));digger::tick(scene);assert(item().range==49 && load()==-1);
+  checkStatus(true,m);
   put(m,p.tool,tool);digger::tick(scene);assert(item().range==48);
   actions[2].value=true;digger::tick(scene);assert(item().range==49);auto stop=n;
   for(int i=0;i<10000;i++){now+=16;digger::tick(scene);}assert(n==stop && !digger::ground.pile.world);
   actions[2].value=true;digger::tick(scene);assert(item().range==48);
-  ml->current=0;digger::tick(scene);assert(item().range==49 && !digger::enabled);
+  ml->current=0;digger::tick(scene);assert(item().range==49 && !(digger::enabledMachine()==m));
+  checkStatus(false,m);
+  puts("PASS. Depth Perception indicator follows the switch, including burial, cutting, tool changes, other cabs and exit.");
+  ml->current=m;digger::tick(scene);checkStatus(true,m);assert(item().range==48);
+  ml->current=uintptr_t(otherCab);digger::tick(scene);checkStatus(false,ml->current);
+  ml->current=m;digger::tick(scene);checkStatus(true,m);
+  actions[2].value=true;digger::tick(scene);checkStatus(false,m);
+  rotorTest::run();rotorTest::motion();
   puts("PASS native callback simulation. 20,000 disabled updates, zero terrain or pile queries. Ground clods separated from the load. Hide on cut or burial, lift, ground placement, switch off while buried, swap to custom scoop, hammer, detach, reattach, toggle, exit seat.");
 }
