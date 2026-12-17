@@ -63,6 +63,12 @@ inline bool probe(const char* path){
     if(!im.init(data.data(),data.size(),base))return false;
     Profile p=discover(im);
     auto ex=p.excavator;
+    auto truck=p.hauler;
+    printf("Hauler. Table %x, call %x, loads %d, volume %d.\n",truck.table,truck.call,truck.loads,truck.volume);fflush(stdout);
+    assert(truck.table && truck.call && truck.loads && truck.volume && im.target(truck.call)==truck.draw);
+    assert(truck.automatic() && im.target(truck.hoistCall)==truck.hoist &&
+           im.target(truck.postCall)==truck.post && truck.wake==p.activateBody);
+    printf("Auto Dump. Hoist %x, post %x, wake %x, hauler switches verified.\n",truck.hoist,truck.post,truck.wake);
     printf("Excavator. Table %x, tool %x, kg %x, text %x, measure %x, marker %x, ground %x, switch %d.\n",
         ex.table,ex.tool,ex.kg,ex.drawText,ex.measure,ex.itemCall,ex.ground,ex.switchRow);
     assert(ex.screen() && ex.marker() && ex.switchRow && ex.tool==0x1a20 && ex.kg==0x1200);
@@ -151,6 +157,24 @@ inline bool probe(const char* path){
         data[where]=saved;
         return r;
     };
+    auto noCab=changed(truck.call);
+    assert(!noCab.hauler.table && noCab.excavator.screen() && noCab.dozer.table==dozer.table);
+    auto noTruckMass=changed(im.ptr(truck.table+0x1e8)+9);
+    assert(!noTruckMass.hauler.table && noTruckMass.instruments);
+    auto loads=im.find(im.text,"488b8e60020000488b8668020000c5e157db4829c8");
+    assert(loads);
+    auto noLoads=changed(loads+3).hauler;
+    assert(noLoads.table==truck.table && !noLoads.loads && noLoads.volume);
+    auto bins=im.find(im.text,"8b6f28c5c857f685ed0f88........4869ed400300004803ab00600100");
+    assert(bins);
+    auto noBed=changed(bins+21).hauler;
+    assert(noBed.table==truck.table && noBed.loads && !noBed.volume);
+    for(auto address:{truck.hoistCall,truck.hoist,truck.postCall,truck.post,truck.wake}){
+        auto passive=changed(address);
+        assert(!passive.hauler.automatic() && passive.hauler.table==truck.table && passive.instruments);
+    }
+    puts("PASS. Changed hoist or wake call leaves the dashboard intact and Auto Dump unavailable.");
+    puts("PASS. Hauler call, payload setter, wheel loads and bed record checked independently.");
     auto force=im.find(im.text,"c5fa1035........c5ca5985|c4190000488b442478488d98b0e200004889d9");
     auto write=im.find(im.text,"c4c17a1044243cc4c17a1185|c41900004d8bb5181a0000");
     assert(force && write);

@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "dozer_probe.hpp"
 #include "excavator_probe.hpp"
+#include "hauler_probe.hpp"
 
 namespace bucket {
 // Function addresses, hook sites and tables are image-relative. Field offsets
@@ -22,6 +23,7 @@ struct Profile {
     bool instruments,autoLevel,controls,loaderReader;
     blade::Profile dozer;
     excavator::Profile excavator;
+    hauler::Profile hauler;
 };
 inline Profile layout{};
 }

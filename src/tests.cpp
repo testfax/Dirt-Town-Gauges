@@ -27,6 +27,36 @@ void* testAlloc(size_t bytes){
     allocations++;
     return malloc(bytes);
 }
+void checkHaulerRows(controls::Registry& reg,controls::Bindings* b){
+    using namespace controls;
+    Switch rows[]={{&autoDumpSpec},{&fasterSpec},{&slowerSpec}};
+    int n=int(reg.rows.end-reg.rows.first);
+    assert(rows[0].add(&reg,testAlloc,testRelease,b)<0);
+    auto& arm=reg.rows.first[14];
+    arm.id="machines.lift";arm.kind=2;arm.axis=4;arm.scope=7;arm.machines=0x14;
+    auto& gate=reg.rows.first[39];gate.id="machines.tailgate_lock";
+    gate.scope=7;gate.machines=0x10;gate.section="SWITCHES";
+    const char* titles[]={"Auto Dump","Dump Rate Up","Dump Rate Down"};
+    unsigned keys[]={13,75,78};
+    for(int i=0;i<3;i++){
+        auto& sw=rows[i];
+        assert(sw.add(&reg,testAlloc,testRelease,b)==n+i);
+        auto row=reg.rows.first[n+i];
+        assert(row.machines==4 && row.scope==7 && row.kind==0 && row.owner==-1 && f1Row(row));
+        assert(!strcmp(row.title,titles[i]) && !strcmp(row.section,"SWITCHES"));
+        assert(!row.axis && !row.dispatch && !row.action);
+        row.machines=16;assert(!f1Row(row));
+        assert(sw.spec->context==2 && sw.spec->scancode==keys[i]);
+        if(b){
+            auto& key=b->current.first[n+i].device[0].primary;
+            assert(key.type==1 && key.code==keys[i] && key.modifierCode==226);
+            key.type=0;
+            assert(sw.add(&reg,testAlloc,testRelease,b)==n+i && key.type==0);
+            assert(b->defaults.first[n+i].device[0].primary.code==keys[i]);
+        }
+    }
+    assert(int(reg.rows.end-reg.rows.first)==n+3);
+}
 void testControls(){
     using namespace bucket::controls;
     for(int extra=0;extra<2;extra++){
@@ -100,6 +130,7 @@ void testControls(){
             assert(!strcmp(z.section,"SWITCHES") && !strcmp(z.title,"Depth Perception"));
             assert(!strcmp(z.id,"excavator.depth_perception") && !strcmp(depth.key.str,"Left Alt + P"));
             Control bad=z;bad.scope=loaderScope;assert(!f1Row(bad));
+            checkHaulerRows(registry,nullptr);
             assert(allocations==releases);
             free(registry.rows.first);free(registry.definitions.first);
         }
@@ -165,6 +196,8 @@ void testControls(){
             assert(slot.code==19 && slot.type==1 && slot.modifierCode==226);
             slot.code=51;
             assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && slot.code==51);
+            checkHaulerRows(reg,&b);
+            assert(b.current.first[106].device[0].primary.code==51);
             assert(b.defaults.first[106].device[0].primary.code==19);
             assert(b.current.first[105].device[0].primary.code==59);
         }
@@ -275,6 +308,8 @@ namespace {
 using namespace bucket::controls;
 const Slot* lookupTestSlot(const Bindings* b,int row,uint8_t d,uint16_t context){
     assert(d<3 && ((row==17 && context==(0x100|loaderContext)) ||
+        (row==14 && context==(0x100|haulerContext)) ||
+        (row>=107 && row<=109 && context==(0x100|haulerContext)) ||
         (row==106 && context==(0x100|excavatorContext))));
     return &b->current.first[row].device[d];
 }
@@ -297,10 +332,10 @@ void testBucketBindings(){
     bindings.overrides={overrides,overrides+18,overrides+18};
     InputFrame frame{};
     {
-        DeviceSet set[107]{};
-        Vector<uint8_t> overrideRows[107]{};
+        DeviceSet set[110]{};
+        Vector<uint8_t> overrideRows[110]{};
         Bindings active{};
-        active.current={set,set+107,set+107};active.overrides={overrideRows,overrideRows+107,overrideRows+107};
+        active.current={set,set+110,set+110};active.overrides={overrideRows,overrideRows+110,overrideRows+110};
         for(int d=0;d<3;d++)for(bool alt:{false,true}){
             auto& s=set[106].device[d];auto& key=alt?s.alternate:s.primary;
             key.type=1;key.code=uint16_t(d+5);
@@ -313,6 +348,18 @@ void testBucketBindings(){
             key.type=0;assert(!exc.held(106,excavatorContext));
             frame.values[key.code]=0;
         }
+        for(int i=107;i<=109;i++)for(int d=0;d<3;d++)for(bool alt:{false,true}){
+            auto& slot=set[i].device[d];
+            auto& key=alt?slot.alternate:slot.primary;
+            key.type=1;key.code=uint16_t(d+1);
+            PollState haul{base,&active,haulerContext,&frame};
+            PollState loader{base,&active,loaderContext,&frame};
+            assert(!haul.held(i,haulerContext));
+            frame.values[key.code]=1;
+            assert(haul.held(i,haulerContext) && !loader.held(i,haulerContext));
+            key.type=0;assert(!haul.held(i,haulerContext));frame.values[key.code]=0;
+        }
+        puts("PASS. Hauler-only Auto Dump and both rate switches, defaults, rebind, unbind, keyboard, pad and joystick.");
         puts("PASS. Depth Perception in Excavator / Switches, keyboard, pad, joystick, alternate, unbound and Loader isolation.");
     }
     auto sampleInput=[&](uint8_t context=loaderContext){
@@ -343,6 +390,28 @@ void testBucketBindings(){
     assert(sampleInput()==BucketInput::Moving);
     frame.values[2]=0;
     assert(sampleInput()==BucketInput::Neutral);
+    frame={};
+    for(int d=0;d<3;d++){
+        auto& slot=current[14].device[d];
+        Source* controls[]={&slot.primary,&slot.alternate,&slot.negative,&slot.negativeAlt};
+        for(int j=0;j<4;j++){
+            auto& source=*controls[j];
+            source.type=1;source.code=uint16_t(d*4+j);
+            for(float sign:{1.f,-1.f}){
+                PollState p{base,&bindings,haulerContext,&frame};
+                frame.values[source.code]=sign*.1f;
+                assert(p.bedInput()==BucketInput::Neutral);
+                frame.values[source.code]=sign*.10001f;
+                assert(p.bedInput()==BucketInput::Moving);
+                frame.values[source.code]=0;
+            }
+        }
+    }
+    frame.values[0]=1;frame.values[2]=-1;
+    PollState hp{base,&bindings,haulerContext,&frame};
+    assert(hp.bedInput()==BucketInput::Moving);
+    frame={};
+    puts("PASS. Bed controls, 12 sources, signs, opposing presses, 10 percent boundary.");
     bindings.overrides.end--;
     assert(sampleInput()==BucketInput::Unknown);
     layout=old;

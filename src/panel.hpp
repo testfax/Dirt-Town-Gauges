@@ -86,7 +86,77 @@ inline Point direction(float pitchDegrees){
 }
 constexpr float loadY=-137.f;
 constexpr float tensX=31.6f,unitsX=44.8f,tenthsX=62.4f;
-struct Dial {
+template<class Canvas> struct Lettering {
+    // The engraved dial uses compact, single-stroke instrument lettering.
+    void letter(char ch,float x,float y,float h,float weight,Color color){
+        const char*s="";
+        switch(ch){
+            case '1':s="13 30 3A|0A 6A";break;
+            case '2':s="02 20 40 62 64 0A 6A";break;
+            case '7':s="00 60 1A";break;
+            case '8':s="15 03 02 20 40 62 63 55 15 07 08 2A 4A 68 67 55";break;
+            case 'V':s="00 3A 60";break;
+            case 'X':s="00 6A|0A 60";break;
+            case 'Y':s="00 35 60|35 3A";break;
+            case '/':s="0A 60";break;
+            case '%':s="0A 60|01 10 21 12 01|49 58 69 5A 49";break;
+            case 'm':s="03 0A|04 13 23 34 3A|34 43 53 64 6A";break;
+            case 't':s="20 28 4A 69|03 53";break;
+            case 'h':s="00 0A|05 23 43 65 6A";break;
+            case 's':s="64 53 13 04 05 16 56 67 69 5A 1A 09";break;
+            case '0':s="10 50 62 68 5A 1A 08 02 10";break;
+            case '3':s="00 60 35 55 66 68 4A 1A 09";break;
+            case '4':s="50 06 66|50 5A";break;
+            case '5':s="60 00 05 45 66 68 4A 1A 09";break;
+            case '+':s="05 65|32 38";break;
+            case '-':s="05 65";break;
+            case '6':s="61 50 20 02 08 2A 4A 68 66 45 25 06";break;
+            case '9':s="09 1A 4A 68 62 40 20 02 04 25 45 64";break;
+            case 'B':s="00 40 61 64 45 05|45 66 69 4A 0A 00";break;
+            case 'A':s="0A 03 30 63 6A|06 66";break;
+            case 'D':s="00 40 62 68 4A 0A 00";break;
+            case 'G':s="61 50 20 02 08 2A 5A 69 65 35";break;
+            case 'H':s="00 0A|60 6A|05 65";break;
+            case 'n':s="03 0A|05 23 43 65 6A";break;
+            case 'g':s="65 43 23 05 07 29 49 67|63 6A 4C 1C 0B";break;
+            case 'k':s="00 0A|64 07|26 6A";break;
+            case 'b':s="00 0A|05 23 43 65 68 4A 2A 08";break;
+            case 'f':s="2A 22 40 60|05 55";break;
+            case 'l':s="30 3A";break;
+            case 'e':s="06 66 65 43 23 05 08 2A 4A 69";break;
+            case 'o':s="23 43 65 68 4A 2A 08 05 23";break;
+            case 'd':s="60 6A|65 43 23 05 08 2A 4A 68";break;
+            case 'F':s="60 00 0A|05 55";break;
+            case 'I':s="00 60|30 3A|0A 6A";break;
+            case 'J':s="10 60 68 4A 2A 08";break;
+            case 'L':s="00 0A 6A";break;
+            case 'M':s="0A 00 35 60 6A";break;
+            case 'N':s="0A 00 6A 60";break;
+            case 'O':s="20 40 62 68 4A 2A 08 02 20";break;
+            case 'P':s="0A 00 40 62 64 46 06";break;
+            case 'R':s="0A 00 40 62 64 45 05|35 6A";break;
+            case 'S':s="61 50 10 01 04 15 55 66 69 5A 1A 09";break;
+            case 'W':s="00 0A 35 6A 60";break;
+            case 'U':s="00 08 2A 4A 68 60";break;
+            case 'C':s="62 50 10 02 08 1A 5A 68";break;
+            case 'K':s="00 0A|06 60|24 6A";break;
+            case 'E':s="60 00 0A 6A|05 55";break;
+            case 'T':s="00 60|30 3A";break;
+        }
+        Point prev={};bool have=false;
+        while(*s){
+            if(*s=='|'){have=false;++s;continue;}
+            if(*s==' '){++s;continue;}
+            Point q={x+(s[0]-'0'-3)*h*.1f,y+((s[1]>='A'?10+s[1]-'A':s[1]-'0')-5)*h*.1f};
+            if(have){
+                Point pad=unit(q-prev)*(weight*.27f);
+                static_cast<Canvas*>(this)->line(prev-pad,q+pad,weight,color);
+            }
+            s+=2;prev=q;have=true;
+        }
+    }
+};
+struct Dial : Lettering<Dial> {
     static constexpr int maxV=15500,maxI=36000;
     Vertex v[maxV]; uint32_t idx[maxI];
     Range ranges[Count];
@@ -233,61 +303,6 @@ struct Dial {
         line({32,loadY-2},{44,loadY-2},3.25f,unitColor);
         line({36.5f,loadY+7},{39.5f,loadY+10.5f},3.2f,unitColor);
         line({38.3f,loadY+10},{44.5f,loadY+10},3.25f,unitColor);
-    }
-    // The engraved dial uses compact, single-stroke instrument lettering.
-    void letter(char ch,float x,float y,float h,float weight,Color color){
-        const char*s="";
-        switch(ch){
-            case '0':s="10 50 62 68 5A 1A 08 02 10";break;
-            case '3':s="00 60 35 55 66 68 4A 1A 09";break;
-            case '4':s="50 06 66|50 5A";break;
-            case '5':s="60 00 05 45 66 68 4A 1A 09";break;
-            case '+':s="05 65|32 38";break;
-            case '-':s="05 65";break;
-            case '6':s="61 50 20 02 08 2A 4A 68 66 45 25 06";break;
-            case '9':s="09 1A 4A 68 62 40 20 02 04 25 45 64";break;
-            case 'B':s="00 40 61 64 45 05|45 66 69 4A 0A 00";break;
-            case 'A':s="0A 03 30 63 6A|06 66";break;
-            case 'D':s="00 40 62 68 4A 0A 00";break;
-            case 'G':s="61 50 20 02 08 2A 5A 69 65 35";break;
-            case 'H':s="00 0A|60 6A|05 65";break;
-            case 'n':s="03 0A|05 23 43 65 6A";break;
-            case 'g':s="65 43 23 05 07 29 49 67|63 6A 4C 1C 0B";break;
-            case 'k':s="00 0A|64 07|26 6A";break;
-            case 'b':s="00 0A|05 23 43 65 68 4A 2A 08";break;
-            case 'f':s="2A 22 40 60|05 55";break;
-            case 'l':s="30 3A";break;
-            case 'e':s="06 66 65 43 23 05 08 2A 4A 69";break;
-            case 'o':s="23 43 65 68 4A 2A 08 05 23";break;
-            case 'd':s="60 6A|65 43 23 05 08 2A 4A 68";break;
-            case 'F':s="60 00 0A|05 55";break;
-            case 'I':s="00 60|30 3A|0A 6A";break;
-            case 'J':s="10 60 68 4A 2A 08";break;
-            case 'L':s="00 0A 6A";break;
-            case 'M':s="0A 00 35 60 6A";break;
-            case 'N':s="0A 00 6A 60";break;
-            case 'O':s="20 40 62 68 4A 2A 08 02 20";break;
-            case 'P':s="0A 00 40 62 64 46 06";break;
-            case 'R':s="0A 00 40 62 64 45 05|35 6A";break;
-            case 'S':s="61 50 10 01 04 15 55 66 69 5A 1A 09";break;
-            case 'W':s="00 0A 35 6A 60";break;
-            case 'U':s="00 08 2A 4A 68 60";break;
-            case 'C':s="62 50 10 02 08 1A 5A 68";break;
-            case 'K':s="00 0A|06 60|24 6A";break;
-            case 'E':s="60 00 0A 6A|05 55";break;
-            case 'T':s="00 60|30 3A";break;
-        }
-        Point prev={};bool have=false;
-        while(*s){
-            if(*s=='|'){have=false;++s;continue;}
-            if(*s==' '){++s;continue;}
-            Point q={x+(s[0]-'0'-3)*h*.1f,y+((s[1]>='A'?10+s[1]-'A':s[1]-'0')-5)*h*.1f};
-            if(have){
-                Point pad=unit(q-prev)*(weight*.27f);
-                line(prev-pad,q+pad,weight,color);
-            }
-            s+=2;prev=q;have=true;
-        }
     }
     void label(const char*s,Point center,float h,float step,float weight,Color color){
         int n=0;while(s[n])n++;
