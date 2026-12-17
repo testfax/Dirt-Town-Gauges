@@ -65,6 +65,7 @@ template<class Settings> struct SeatMemory {
 struct DigSwitches {
     bool depth=false,lock=false;
     uintptr_t unit=0;
+    bool secondPage=false;
     void fit(uintptr_t next){
         if(next!=unit){lock=false;unit=next;}
     }

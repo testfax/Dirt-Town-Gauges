@@ -1,5 +1,6 @@
 #pragma once
 #include "fields.hpp"
+#include "page_probe.hpp"
 #include "rotator_probe.hpp"
 
 namespace bucket::excavator {
@@ -8,14 +9,19 @@ struct Fields {
     uint32_t boxes,chisel,pivot,jaws,pose,jawPose,grip,rotor;
     uint32_t world,joints,rocks,rockMap,active,mass;
 };
+struct RockLayout {
+    uint32_t physics=0,pose=0,variants=0,half=0,variant=0,points=0,planes=0;
+};
 struct Profile {
     uint32_t table=0, source=0, lookup=0, drawText=0, measure=0, line=0;
     uint32_t text[4]{};
     uint32_t tool=0, kg=0, ground=0, itemCall=0, finishItem=0;
     uint32_t grains=0,cutForce=0;
-    bool switchRow=false,toolSpec=false,toolTips=false,heldRocks=false;
+    bool switchRow=false,toolSpec=false,toolTips=false,heldRocks=false,itemRedirected=false;
     Fields f{};
     rotator::Profile rot{};
+    RockLayout rock{};
+    PageLayout page{};
     uint32_t clipCall=0,clip=0;
     bool screen()const{return table && source && lookup && drawText && measure && line && kg;}
     bool marker()const{return table && tool && ground && itemCall && finishItem;}
@@ -51,6 +57,27 @@ inline void attachments(Profile& p,const discovery::Image& im,uint32_t width,
         im.stringAt(im.rodata,width+46+23+im.u32(width+46+19),"back_z") &&
         im.stringAt(im.rodata,width+77+23+im.u32(width+77+19),"lip_z");
     if(!p.toolSpec)return;
+    // Confirm the profile list and the adjacent load geometry before
+    // sampling any bucket shell. The aiming ring uses a separate tip.
+    const auto shape=named(im,spec,"488d05........c5fa5fc14889e9488d7e30",3,"profile");
+    uint32_t profile=0;
+    if(shape && shape<width && im.stringAt(im.rodata,width+38+im.u32(width+34),"floor_y") &&
+       capture(im,spec,"488b83@488bb3@4989c04929f04983f8080f8e",ptrField(profile,8),ptrField(profile)) &&
+       capture(im,spec,"4c8bb3@488b93@4939d60f84........c4413814c1",ptrField(profile,8),ptrField(profile,16)))
+        p.page.profile=profile;
+    // The soil load can be narrower than the actual rear plate. Verify
+    // the bucket's physical width and wall inset separately from its payload.
+    const auto dims=named(im,spec,"488d15........4889c1e8........c5fa1093........c5fa1183........488d15........",34,"wall_inset");
+    uint32_t physical=0,inset=0;
+    if(dims>=8 && dims<shape && im.stringAt(im.rodata,dims+7+im.u32(dims+3),"width") &&
+       bindAt(im,spec,dims-8,"c5fa1093@488d15........4889c1e8........c5fa1093@c5fa1183@",physical,inset,physical) &&
+       bindAt(im,spec,dims+31,"488d15........4889f1e8........c5fa1093........c5fa1183@",inset)){
+        p.page.shellWidth=physical;p.page.inset=inset;
+    }
+    const auto plates=named(im,spec,"4c8d83........488d15........4889f1e8",10,"shell");
+    uint32_t configured=0;
+    if(plates && plates>width && bindAt(im,spec,plates,"4c8d83@",ptrField(configured)) &&
+       configured==profile+24)p.page.boxes=configured;
     auto pivots=named(im,spec,"488d05........488dac24........31d248c78424........0000000048898424........488d83........48898424........488d05",3,"pivots");
     auto boxes=named(im,spec,"4c8d83........488d15........4889f1e8........4c8d83........488d15........4889f1e8........c5fa1093",10,"jaw_a_boxes");
     p.toolTips=poses && bindAt(im,pose,poses,"c5fe7f8403@c5fe6f4620c5fe7f8403@c5fe6f4640c5fe7f8403@488b83@",
@@ -84,7 +111,62 @@ inline void attachments(Profile& p,const discovery::Image& im,uint32_t width,
         small(e.mass).set(im.u8(mass-12));
     if(p.heldRocks)e.world+=container;
 }
-inline Profile probe(const discovery::Image& im,uint32_t depth,uint32_t weight,uint32_t update){
+// Resolve the read-only body pose from the game's rock diagnostics, and
+// cross-check dimensions against the two rock/soil intersection paths.
+// Keep the optional boulder surface independent of normal depth placement.
+inline void rockSurface(Profile& p,const discovery::Image& im,uint32_t csv,uint32_t hull){
+    using namespace discovery;
+    if(!p.heldRocks || !csv || !hull)return;
+    RockLayout s{};
+    const auto diag=im.function(csv),clip=im.function(hull);
+    const auto header=csv+7+im.u32(csv+3);
+    constexpr char columns[]="rock,key,mat,x,y,z,qx,qy,qz,qw,hx,hy,hz,m3,";
+    if(!im.rodata.contains(header,sizeof columns) || memcmp(im.bytes+header,columns,sizeof columns-1) ||
+       !bindAt(im,diag,csv+12,"498b96@493996@",scene(p.f.rocks),scene(p.f.rocks,8)) ||
+       !capture(im,diag,"c5c25a43#c441225adbc57b106b20c4417b10642468c5c25a53#c5c25a4b14",
+                small(s.half),small(s.half,8)))return;
+    auto body=im.find(diag,"448b03498d96........4c89e1|e8........498b442410498b1424c4411057ed");
+    if(!body || !scene(s.physics).set(im.u32(body-7)) || s.physics+0x28!=p.f.world)return;
+    s.pose=im.target(body);
+    if(!s.pose || !im.at(im.function(s.pose),s.pose,
+        "534883ec20488b4228488b503844894424404889cb4c8d4424404881c2f8000000e8........4889d84883c4205bc3"))return;
+    auto transform=im.function(im.target(s.pose+33));
+    if(!im.find(transform,"c5f8113bc5f8116310c5f8115320") || !im.find(transform,"c5fd114340"))return;
+    if(!bindAt(im,clip,hull,"488b47#483987@0f84........488d8424........488d97@",
+          small(s.points,0,8),small(s.points,8,8),small(s.planes,0,8)) ||
+       s.planes!=s.points+24)return;
+    auto stock=hull+17+im.u32(hull+13);
+    if(!clip.contains(stock,62) || !bindAt(im,clip,stock+8,"c5fa6f4f#8b57#",
+        small(s.half),small(s.variant)))return;
+    const auto unit=im.function(im.target(stock+61));
+    const auto table=im.find(unit,"0fb605........c4e3c922f501|488d2d........84c00f84........89fab8cdcccccc480fafd048c1ea228d049229c7");
+    if(!table || !im.find(unit,"488d0440488d44c5004c8b4808488b084d89c84929c84981f800040000") ||
+       !im.find(unit,"c5d85ee6"))return;
+    s.variants=table+7+im.u32(table+3);
+    if(!im.bss.contains(s.variants,5*24) || (s.variants&7))return;
+    p.rock=s;
+}
+// Mod Loader 4's draw_item event redirects the shared entry to a nearby
+// jump, followed at +0x20 by the original 0x71-byte function (kit.cpp).
+// Validate both the loader destination and copied body. The excavator call
+// must still target the game entry so that every subscribed mod runs.
+inline bool loaderDrawItem(const discovery::Image& im,uint32_t entry,
+                           discovery::CodeOwner ownedByLoader,discovery::CodeReader readCode){
+    constexpr size_t copyOffset=0x20,bodySize=0x71;
+    if(!ownedByLoader || !readCode || !im.text.contains(entry,bodySize) ||
+       im.u8(entry)!=0xe9 || im.u8(entry+bodySize-1)!=0xc3)return false;
+    const uintptr_t address=im.base+entry+5+im.read<int32_t>(entry+1);
+    uint8_t stub[copyOffset+bodySize]{};
+    if(!readCode(address,stub,sizeof stub) || !discovery::Pattern("ff2500000000").matches(stub))return false;
+    uintptr_t handler=0;
+    memcpy(&handler,stub+6,sizeof handler);
+    const auto* body=stub+copyOffset;
+    return handler && ownedByLoader(handler) &&
+        discovery::Pattern("4183f801744a4183f802741cc7828000000000000000c5f857c0c5fa118284000000c3").matches(body) &&
+        memcmp(body+5,im.bytes+entry+5,bodySize-5)==0;
+}
+inline Profile probe(const discovery::Image& im,uint32_t depth,uint32_t weight,uint32_t update,
+                     discovery::CodeOwner ownedByLoader=nullptr,discovery::CodeReader readCode=nullptr){
     using namespace discovery;
     Profile p{};
     auto& e=p.f;
@@ -128,7 +210,9 @@ inline Profile probe(const discovery::Image& im,uint32_t depth,uint32_t weight,u
        capture(im,draw,"6644896b7a4c8b86@",ptrField(items))){
         auto a=im.find(draw,"4889da4889f1c5f877|e8........488b4424..488b68084c8b40104c39c5");
         auto b=relativeCall(im,a);
-        if(im.at(im.text,b,"4183f801744a4183f802741cc7828000000000000000")){
+        p.itemRedirected=b && im.u8(b)==0xe9;
+        if(im.at(im.text,b,"4183f801744a4183f802741cc7828000000000000000") ||
+           (p.itemRedirected && loaderDrawItem(im,b,ownedByLoader,readCode))){
             p.itemCall=a;p.finishItem=b;
         }
     }

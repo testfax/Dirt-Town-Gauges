@@ -108,6 +108,30 @@ void checkTiltRows(controls::Registry& reg,controls::Bindings* b){
     assert(reg.rows.end-reg.rows.first==n+2);
     mask=saved;
 }
+void checkPageRows(controls::Registry& reg,controls::Bindings* b){
+    using namespace controls;
+    Switch buttons[]={{&previousPageSpec},{&nextPageSpec}};
+    int n=int(reg.rows.end-reg.rows.first);
+    for(int i=0;i<2;++i){
+        auto& button=buttons[i];
+        assert(button.add(&reg,testAlloc,testRelease,b)==n+i);
+        auto row=reg.rows.first[n+i];
+        assert(!strcmp(row.title,i?"Screen Page Next":"Screen Page Previous"));
+        assert(!strcmp(row.section,"SWITCHES") && row.scope==layout.keys.excavatorScope);
+        assert(!row.machines && f1Row(row) && !row.axis && !row.kind && pageId(row.id));
+        row.scope=layout.keys.haulerScope;assert(!f1Row(row));
+        assert(button.spec->context==excavatorContext && !strcmp(button.key.str,i?"Left Alt + PageDown":"Left Alt + PageUp"));
+        if(b){
+            auto& slot=b->current.first[n+i].device[0].primary;
+            assert(slot.code==(i?78:75) && slot.modifierCode==226);
+            slot.code=79;
+            b->current.first[n+i].device[2].primary.type=2;
+            assert(button.add(&reg,testAlloc,testRelease,b)==n+i && slot.code==79 &&
+                   b->current.first[n+i].device[2].primary.type==2);
+        }
+    }
+    assert(reg.rows.end-reg.rows.first==n+2);
+}
 void testControls(){
     using namespace bucket::controls;
     for(int extra=0;extra<2;extra++){
@@ -181,7 +205,7 @@ void testControls(){
             assert(!strcmp(z.section,"SWITCHES") && !strcmp(z.title,"Depth Perception"));
             assert(!strcmp(z.id,"excavator.depth_perception") && !strcmp(depth.key.str,"Left Alt + P"));
             Control bad=z;bad.scope=layout.keys.loaderScope;assert(!f1Row(bad));
-            checkHaulerRows(registry,nullptr);checkTiltRows(registry,nullptr);
+            checkHaulerRows(registry,nullptr);checkTiltRows(registry,nullptr);checkPageRows(registry,nullptr);
             assert(allocations==releases);
             free(registry.rows.first);free(registry.definitions.first);
         }
@@ -247,7 +271,7 @@ void testControls(){
             assert(slot.code==19 && slot.type==1 && slot.modifierCode==226);
             slot.code=51;
             assert(depth.add(&reg,testAlloc,testRelease,&b)==106 && slot.code==51);
-            checkHaulerRows(reg,&b);checkTiltRows(reg,&b);
+            checkHaulerRows(reg,&b);checkTiltRows(reg,&b);checkPageRows(reg,&b);
             assert(b.current.first[106].device[0].primary.code==51);
             assert(b.defaults.first[106].device[0].primary.code==19);
             assert(b.current.first[105].device[0].primary.code==59);
@@ -259,6 +283,7 @@ void testControls(){
         free(b.current.first);free(b.defaults.first);free(b.overrides.first);
         free(reg.rows.first);free(reg.definitions.first);
     }
+    puts("PASS. Both screen page switches, F1, keyboard defaults and saved joystick bindings.");
     puts("PASS. Reset and Lock Tilt & Turn in Excavator Switches, mask, keyboard defaults, rebind, joystick and duplicate protection.");
     puts("PASS Late control registration, unchanged user bindings, all five allocation failures");
     puts("PASS Loader control registration, allocation failure, other custom controls and duplicate protection");

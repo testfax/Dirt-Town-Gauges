@@ -7,6 +7,9 @@
 // limited to the relevant section or x64 runtime-function entry. Read unaligned
 // fields via memcpy. No dependencies on Windows in the offline test path.
 namespace bucket::discovery {
+// Optional startup-only access to Mod Loader code outside the game image.
+using CodeOwner=bool(*)(uintptr_t);
+using CodeReader=bool(*)(uintptr_t,void*,size_t);
 struct Span {
     uint32_t begin=0,end=0;
     bool contains(uint32_t at,uint32_t n=1) const {
@@ -60,7 +63,7 @@ struct Image {
     const uint8_t* bytes=nullptr;
     uint32_t size=0;
     uint64_t base=0;
-    Span text,rodata,pdata,imports;
+    Span text,rodata,pdata,imports,bss;
     template<class T>T read(uint32_t r) const {
         T x{};
         if(r && r<size && sizeof x<=size-r)memcpy(&x,bytes+r,sizeof x);
@@ -94,6 +97,7 @@ struct Image {
             if(!memcmp(name,".rdata\0",7))dst=&rodata;
             if(!memcmp(name,".pdata\0",7))dst=&pdata;
             if(!memcmp(name,".idata\0",7))dst=&imports;
+            else if(!memcmp(name,".bss\0",5) && (flags&0x80000000))dst=&bss;
             if(!dst)continue;
             if(*dst || !(flags&0x40000000) || (dst==&text)!=bool(flags&0x20000000))return false;
             *dst={b,b+n};

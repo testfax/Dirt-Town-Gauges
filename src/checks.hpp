@@ -41,6 +41,61 @@ inline Profile fixture(){
     p.lowLimit=0x854;p.highLimit=0x858;p.tiltRate=0x874;
     return p;
 }
+// Reproduce the loader's optional draw_item event in a private image.
+// Leave the loader file override active, as on a modded installation.
+inline void drawItemEvent(Image& im,std::vector<uint8_t>& data,const excavator::Profile& ex,CodeOwner owner){
+    assert(!ex.itemRedirected && ex.marker() && ex.switchRow);
+    const auto entry=ex.finishItem;
+    assert(im.text.contains(entry,0x71) && im.target(ex.itemCall)==entry);
+    auto* gameEntry=data.data()+entry;
+    static uint8_t stub[0x20+0x71]={0xff,0x25};
+    static uintptr_t address;
+    const uint64_t handler=0x180015510ULL;
+    memcpy(stub+6,&handler,8);
+    memcpy(stub+0x20,gameEntry,0x71);
+    auto readStub=[](uintptr_t where,void* to,size_t n){
+        if(where!=address || n!=sizeof stub)return false;
+        memcpy(to,stub,n);
+        return true;
+    };
+    auto redirect=[&](uintptr_t to){
+        address=to;
+        const auto rel=int32_t(int64_t(to)-int64_t(im.base+entry+5));
+        gameEntry[0]=0xe9;
+        memcpy(gameEntry+1,&rel,4);
+    };
+    redirect(im.base+im.size+0x10300);
+    const auto missing=discover(im,owner);
+    assert(missing.excavator.switchRow && missing.excavator.screen() &&
+           missing.excavator.itemRedirected && !missing.excavator.marker());
+    for(uintptr_t dest:{address,uintptr_t(im.base-0x10000+0x300)}){
+        redirect(dest);
+        const auto result=discover(im,owner,readStub);
+        const auto& dig=result.excavator;
+        assert(result.loaderReader && result.sharedMesh && result.controls && result.playerMode);
+        assert(dig.marker() && dig.screen() && dig.switchRow && dig.itemRedirected);
+        assert(dig.itemCall==ex.itemCall && dig.finishItem==entry && dig.ground==ex.ground);
+        assert(im.target(dig.itemCall)==entry && gameEntry[0]==0xe9);
+    }
+    // Bad opcode, indirect jump, foreign handler, altered saved entry,
+    // changed body or unreadable address must never enable a draw hook.
+    for(unsigned at:{0u,2u,6u,0x20u,0x20u+0x55u}){
+        stub[at]^=1;
+        const auto bad=discover(im,owner,readStub);
+        assert(!bad.excavator.marker() && bad.excavator.screen() && bad.excavator.switchRow &&
+               bad.instruments && bad.controls && bad.loaderReader);
+        stub[at]^=1;
+    }
+    for(unsigned at:{1u,5u,0x6fu,0x70u}){
+        gameEntry[at]^=1;
+        assert(!excavator::loaderDrawItem(im,entry,owner,readStub));
+        gameEntry[at]^=1;
+    }
+    assert(!excavator::loaderDrawItem(im,entry,nullptr,readStub));
+    memcpy(gameEntry,stub+0x20,5);
+    assert(!memcmp(gameEntry,stub+0x20,0x71));
+    puts("PASS. Depth Perception with Mod Loader draw_item and file overrides. Unverified redirects rejected.");
+}
 inline bool probe(const char* path,bool reportOnly=false){
     // build.py maps the sections at their virtual addresses in a private
     // temporary file. Never launch the game or change its files.
@@ -99,6 +154,15 @@ inline bool probe(const char* path,bool reportOnly=false){
     assert(ex.cutForce==0x19c4 && ex.toolSpec);
     printf("Excavator tips %d, caught rock mass %d.\n",ex.toolTips,ex.heldRocks);
     assert(ex.toolTips && ex.heldRocks);
+    const auto& pg=ex.page;
+    assert(pg.rect && pg.ram && pg.pump && pg.flow && pg.remote && pg.profile &&
+           pg.poses && pg.cell && pg.origin && pg.size && pg.step==ex.f.step && pg.soil);
+    assert(pg.contacts && pg.fields && pg.body && pg.shellWidth && pg.inset && pg.boxes==ex.f.boxes);
+    puts("PASS. Excavator body, native soil contacts, field types and collision positions.");
+    puts("PASS. Screen page fill, roller poses, soil grid, bucket shell, five ram values and pump flow.");
+    assert(ex.rock.pose && ex.rock.physics+0x28==ex.f.world && ex.rock.variants &&
+           ex.rock.half==16 && ex.rock.variant==0x70 && ex.rock.planes==0x90);
+    puts("PASS. Excavator stock and broken rock surfaces verified.");
     for(auto r:ex.text)assert(im.target(r)==ex.drawText);
     auto dozer=p.dozer;
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
@@ -170,6 +234,7 @@ inline bool probe(const char* path,bool reportOnly=false){
         data[where]^=1;
     }
     assert(!memcmp(data.data()+p.readFile,entry,sizeof entry));
+    drawItemEvent(im,data,ex,isLoader);
     memcpy(data.data()+p.readFile,stock,sizeof stock);
     puts("PASS. Mod Loader 4 file overrides, Cab=1. Foreign and malformed readers rejected.");
     // Reject missing or redirected calls without taking unrelated features down.
@@ -231,6 +296,16 @@ inline bool probe(const char* path,bool reportOnly=false){
     puts("PASS. Verified tiltrotator call and fields. Inconsistent rotator data leaves the existing instruments working.");
     auto noDepth=changed(ex.text[0]+1);
     assert(!noDepth.excavator.screen() && noDepth.excavator.marker() && noDepth.instruments);
+    const auto collision=im.find(im.text,"4883e8804839c80f84........391075ef837804ff75e9c5fa104850c5f82fcdc5fa58c176dac4e27d196820c4627d194028c4e27d197830");
+    assert(collision);
+    auto noContact=changed(collision+37).excavator;
+    assert(!noContact.page.contacts && noContact.page.rect && noContact.page.ram && noContact.page.poses && noContact.marker());
+    auto noPage=changed(ex.page.rect).excavator;
+    assert(!noPage.page.rect && noPage.screen() && noPage.marker());
+    auto noSoil=changed(ex.page.cell).excavator;
+    assert(!noSoil.page.cell && noSoil.page.rect && noSoil.page.ram && noSoil.screen());
+    auto noRock=changed(ex.rock.pose);
+    assert(!noRock.excavator.rock.pose && noRock.excavator.marker() && noRock.excavator.heldRocks);
     auto noRing=changed(ex.itemCall);
     assert(noRing.excavator.screen() && !noRing.excavator.marker() && noRing.instruments);
     auto noTerrain=changed(ex.ground);

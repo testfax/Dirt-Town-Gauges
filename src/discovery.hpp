@@ -53,11 +53,10 @@ inline bool hook(const Image& im,uint32_t site,uint32_t& call,uint32_t& dest,
     call=site;dest=t;
     return true;
 }
-using ReaderOwner=bool(*)(uintptr_t);
 // With file overrides, Mod Loader 4 installs its reader before native plugins.
 // The mesh call still points to the game entry. Keep that destination so the
 // loader continues to choose between the override and the original asset.
-inline void meshReader(const Image& im,uint32_t site,Profile& p,ReaderOwner ownedByLoader){
+inline void meshReader(const Image& im,uint32_t site,Profile& p,CodeOwner ownedByLoader){
     if(hook(im,site,p.meshReadCall,p.readFile,
             "4157415641554154555756534881ec........488dbc24........4989cc488d742470"))return;
     uint32_t t=im.target(site);
@@ -278,11 +277,11 @@ inline bool stockRows(const Image& im,Profile& p,uint32_t dispatch){
     }
     return k.loader || p.excavator.switchRow || p.hauler.switches;
 }
-inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
+inline Profile discover(const Image& im,CodeOwner ownedByLoader=nullptr,CodeReader readCode=nullptr){
     Profile p{};
     enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,
           BladePose,Grains,Density,Volume,Cells,Insert,DrivePush,ExcDepth,ExcMass,BucketWidth,
-          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,ExcPose,Clock,TimeRead,Machine,Catalog,Items,Digits,BedGrains,Count};
+          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,ExcPose,Clock,TimeRead,Machine,Catalog,Items,Digits,BedGrains,RockCsv,RockHull,RamStats,SoilRead,RollerPoses,SoilContacts,ContactPoint,FieldTypes,Count};
     constexpr char filter[]="4883ec588b416085c0780d31c04883c458c3";
     const auto f1=im.entry(filter);
     Query signatures[]={
@@ -327,18 +326,36 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
         Query("488d15........4889c148894424..e8........4885ff74.."),
         Query("488d1d........b8........488db3........eb..0f1f004883c3204839f3"),
         Query("410fbe142c41b80a000000|488d0d........e8........4885c075..488d45014839f873..41803c2c5f480f44fd",0,"","0123456789"),
-        Query("4189d24c8b88@89d241c1e204c5f910d0488b80@c5fb101d|........49b8................490fafc84c29c848c1f80248c1e804")
+        Query("4189d24c8b88@89d241c1e204c5f910d0488b80@c5fb101d|........49b8................490fafc84c29c848c1f80248c1e804"),
+        Query("488d15........e8........498b96........493996........"),
+        Query("488b47..483987........0f84........488d8424........488d97........c5fa7f8424........48894424..4c8d8424........4889c1c5f877e8"),
+        Query("488d15........c4c14a5a8424........c4c1f97ec1c4c14a5a8424........c5f910f8c4c1f97ec0"),
+        Query("89c2488d8b........e8........c5fa109424........e9"),
+        Query("488b8b........4a8d0cb9c5fe6f4140c4c17e7f8680000000"),
+        Query("488b83@488b93@c5fa7eb424........c4e3c922b424........014839c20f84........c4410857f68b0e"),
+        Query("4883e8804839c80f84........391075ef837804ff75e9c5fa104850c5f82fcdc5fa58c176dac4e27d196820c4627d194028c4e27d197830"),
+        Query("b80100000083faff74264c8b81@488b81@81e2ffff7f004c29c04839c27312410fb60410f7d0c0e807c3")
     };
     static_assert(sizeof signatures/sizeof *signatures==Count);
     scan(im,signatures);
     auto hit=[&](int i){return signatures[i].hits.get();};
     auto scope=im.entry("80f9..0f87........4c8d05........0fb6c9496304884c01c0ffe0");
     p.stock=stockClasses(im,hit(Machine),hit(Catalog),hit(Items),hit(Digits));
-    if(p.stock.has(Equipment::Excavator))p.excavator=excavator::probe(im,hit(ExcDepth),hit(ExcMass),hit(ExcPose));
+    if(p.stock.has(Equipment::Excavator))
+        p.excavator=excavator::probe(im,hit(ExcDepth),hit(ExcMass),hit(ExcPose),ownedByLoader,readCode);
     auto width=hit(BucketWidth);
     p.excavator.toolSpec=p.excavator.toolSpec && width &&
         im.stringAt(im.rodata,width+7+im.u32(width+3),"load_half_width");
     excavator::attachments(p.excavator,im,width,hit(JawPose),hit(ClawGrip),hit(RockMass),hit(RockMap));
+    excavator::rockSurface(p.excavator,im,hit(RockCsv),hit(RockHull));
+    if(p.excavator.screen()){
+        auto& page=p.excavator.page;
+        page.rect=excavator::pageFill(im,p.excavator.text[3]);
+        excavator::pageHydraulics(im,hit(RamStats),page);
+        excavator::pageContacts(im,hit(RamStats),hit(SoilContacts),hit(ContactPoint),
+                                hit(FieldTypes),p.excavator.tool,page);
+        excavator::pageTerrain(im,hit(SoilRead),hit(RollerPoses),p.excavator.ground,page);
+    }
     auto clockRef=hit(Clock) && hit(TimeRead) && im.u32(hit(Clock))==im.u32(hit(TimeRead))?hit(Clock):0;
     if(clockRef)scene(p.siteTick,0,4).set(im.u32(clockRef));
     if(p.stock.has(Equipment::Hauler))p.hauler=hauler::probe(im,hit(HaulDraw),hit(HaulLoads),hit(HaulBins),clockRef,hit(Volume),hit(BedGrains));
@@ -374,7 +391,8 @@ inline Profile discover(const Image& im,ReaderOwner ownedByLoader=nullptr){
     if(hit(Mode) && hit(ModeAgain) && field(im.u32(hit(Mode)),0x4000,0x40000) && im.u32(hit(Mode))==im.u32(hit(ModeAgain)))p.playerMode=im.u32(hit(Mode));
     p.autoLevel=step && hydraulics(im,step,im.function(hit(Pose)),p);
     if(!p.mallocIAT || !p.freeIAT || !stockRows(im,p,scope))return p;
-    if(!p.autoLevel && !p.excavator.rot.verified() && !(p.sharedMesh && ((p.excavator.marker() && p.excavator.switchRow) ||
+    if(!p.autoLevel && !p.excavator.rot.verified() && !(p.excavator.page.rect && p.excavator.switchRow) &&
+       !(p.sharedMesh && ((p.excavator.marker() && p.excavator.switchRow) ||
        p.hauler.automatic())))return p;
 
     uint32_t menuTarget=0;

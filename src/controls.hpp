@@ -33,6 +33,15 @@ inline constexpr SwitchSpec depthSpec{
     depthId,"Depth Perception",
     "Toggle the ground ring below the active attachment. It hides while digging and returns when lifted.",
     "Left Alt + P","depth perception",19,excavatorContext};
+inline constexpr char previousPageId[]="excavator.screen_page_previous";
+inline constexpr char nextPageId[]="excavator.screen_page_next";
+inline constexpr SwitchSpec previousPageSpec{
+    previousPageId,"Screen Page Previous","Show the previous page on the excavator screen.",
+    "Left Alt + PageUp","screen page previous",75,excavatorContext};
+inline constexpr SwitchSpec nextPageSpec{
+    nextPageId,"Screen Page Next","Show the next page on the excavator screen.",
+    "Left Alt + PageDown","screen page next",78,excavatorContext};
+inline bool pageId(const char* id){return id==previousPageId || id==nextPageId;}
 inline constexpr char resetId[]="excavator.reset_tilt_turn";
 inline constexpr char lockId[]="excavator.lock_tilt_turn";
 inline constexpr SwitchSpec resetSpec{
@@ -72,7 +81,7 @@ struct Control {
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
     return (((row.id==levelId || row.id==holdId) && row.scope==layout.keys.loaderScope) ||
-            (row.id==depthId && row.scope==layout.keys.excavatorScope) ||
+            ((row.id==depthId || pageId(row.id)) && row.scope==layout.keys.excavatorScope) ||
             (rotatorId(row.id) && row.scope==layout.keys.excavatorScope &&
              row.machines && row.machines==layout.excavator.rot.mask) ||
             ((row.id==autoDumpId || row.id==fasterId || row.id==slowerId) &&

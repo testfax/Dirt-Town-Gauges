@@ -110,13 +110,18 @@ inline void panelTests(){
     printf("PASS. Excavator payload, attachment swaps, alert thresholds, %u chassis attitudes, screen bounds.\n",count);
 }
 inline void ringTests(){
-    static_assert(ring.nv==67 && ring.ni==195);
-    for(unsigned i=0;i<segments*6;i+=3){
+    static_assert(ring.nr==3 && ring.ni==Ring::indices*2+3);
+    for(unsigned i=0;i<2*Ring::indices;i+=3){
         const auto a=ring.v[ring.idx[i]],b=ring.v[ring.idx[i+1]],c=ring.v[ring.idx[i+2]];
-        assert((b.pos-a.pos).cross(c.pos-a.pos).y>0);
-        assert(a.color==rgb(0xefe0a6));
+        const Vec normal=(b.pos-a.pos).cross(c.pos-a.pos);
+        assert(normal.dot(a.normal)>0 && normal.dot(b.normal)>0 && normal.dot(c.normal)>0);
+        assert(a.color==(i<segments*6?rgb(0xefe0a6):rgb(0x040404)));
     }
-    for(unsigned i=1;i<segments*2;i+=2)assert(fabsf(ring.v[i].pos.dot(ring.v[i].pos)-radius*radius)<1.e-6f);
+    for(unsigned i=0;i<Ring::verts;++i){
+        const auto pos=ring.v[i].pos;
+        assert(pos.x*pos.x+pos.z*pos.z<=radius*radius+1.e-6f);
+        assert(ring.v[i+Ring::verts].color==rimColor);
+    }
     Part parts[6]{};
     const char* names[]={"base","house","stick","boom","coupler","bucket_link"};
     for(int i=0;i<6;i++){strcpy(parts[i].name,names[i]);parts[i].rotation.w=1;parts[i].parent=i?0:-1;}
@@ -131,9 +136,9 @@ inline void ringTests(){
         assert(mount(a,child));assert(!strcmp(child.name,tag));
         auto parent=a.find("base");assert(child.parent==parent);
         std::vector<uint8_t> data(model.size()+addedBytes(a,ring));appendPanel(a,ring,child,data.data());
-        assert(copy.parse(data.data(),data.size(),true) && copy.h.parts==7 && copy.h.ranges==3);
+        assert(copy.parse(data.data(),data.size(),true) && copy.h.parts==7 && copy.h.ranges==4);
         assert(!mount(copy,child));
-        for(int i=1;i<3;i++)assert(safeRange(copy.h,copy.ranges[i]));
+        for(int i=1;i<4;i++)assert(safeRange(copy.h,copy.ranges[i]));
     }
     Surface surface{}; int calls=0;
     auto height=[&](float x,float z){++calls;return 30.f+.25f*x-.15f*z;};
@@ -149,17 +154,20 @@ inline void ringTests(){
     assert(visible.pose.position[2]==tip.z && visible.pose.position[1]==v.center.y);
     for(unsigned i=0;i<segments*2;i++){
         auto q=visible.pose.dir(ring.v[i].pos);
-        assert(fabsf(q.y-.25f*q.x+.15f*q.z)<1.e-6f);
+        assert(fabsf(q.dot(visible.pose.y)-Ring::top)<1.e-6f);
     }
     Item item{};item.range=25;
     assert(place(item,25,9,visible) && item.range==25 && item.pose.position[0]==tip.x);
     assert(!place(item,25,10,visible) && item.range==26);
+    item.range=25;visible.rock=true;
+    assert(place(item,25,9,visible) && item.range==27);
+    assert(!place(item,25,9,visible) && item.range==26);
     item.range=25;
     assert(!place(item,25,9,{}) && item.range==26);
     item.range=24;assert(!place(item,25,9,visible) && item.range==24);
     assert(!surface.at(1,9,{NAN,0,0},.25f,250,height).machine);
     assert(!surface.at(1,9,tip,.25f,250,[](float,float){return NAN;}).machine);
-    puts("PASS. Static pale-yellow ring, DIGM 1–4, sloped terrain, moving teeth, inactive and remote machines.");
+    puts("PASS. Raised paper and black rings, DIGM 1–4, sloped terrain, moving teeth, inactive and remote machines.");
 }
 inline void pileTests(){
     blade::test::Scene a;
@@ -247,27 +255,30 @@ inline void projectionTests(){
     assert(sample(.5).machine && lookups==8);
     const auto anchor=sample(1);
     assert(!groundRing(anchor,0).machine && !groundRing({},1).machine);
-    // Project the same fixed, level mesh with a range of camera angles.
-    // The short axis tends to zero along the ground, not one as with a
-    // camera-facing marker. At 90 degrees the image is round.
+    // Count only faces pointing toward the camera. The edge-on view
+    // must still cover a usable vertical span from above and below.
     const auto ringPose=groundRing(anchor,1).pose;
     unsigned views=0;
-    for(int az=0;az<360;az+=5)for(int el=0;el<=90;el++){
+    for(int az=0;az<360;az+=5)for(int el=-90;el<=90;el++){
         const float yaw=az*rad,pitch=-el*rad;
         Vec front{sinf(yaw)*cosf(pitch),sinf(pitch),-cosf(yaw)*cosf(pitch)};
         Vec right{cosf(yaw),0,sinf(yaw)},up=right.cross(front);
         float x0=1,x1=-1,y0=1,y1=-1;
-        for(unsigned i=1;i<segments*2;i+=2){
-            Vec v=ringPose.dir(ring.v[i].pos);
-            assert(v.y==0);
-            const float z=8+v.dot(front);
-            const float u=v.dot(right)/z,w=v.dot(up)/z;
-            x0=fminf(x0,u);x1=fmaxf(x1,u);y0=fminf(y0,w);y1=fmaxf(y1,w);
+        for(unsigned i=0;i<Ring::indices;i+=3){
+            const auto a=ringPose.dir(ring.v[ring.idx[i]].pos);
+            const auto b=ringPose.dir(ring.v[ring.idx[i+1]].pos);
+            const auto c=ringPose.dir(ring.v[ring.idx[i+2]].pos);
+            if((b-a).cross(c-a).dot(a+front*8)>=0)continue;
+            for(Vec v:{a,b,c}){
+                const float z=8+v.dot(front);
+                const float u=v.dot(right)/z,w=v.dot(up)/z;
+                x0=fminf(x0,u);x1=fmaxf(x1,u);y0=fminf(y0,w);y1=fmaxf(y1,w);
+            }
         }
+        assert(x1-x0>.036f && y1-y0>.0034f);
         const float ratio=(y1-y0)/(x1-x0);
-        assert(fabsf(ratio+sinf(pitch))<.003f);
-        if(el==30)assert(ratio>.49f && ratio<.51f);
-        if(el==90)assert(fabsf(ratio-1.f)<1.e-5f);
+        if(el==0)assert(ratio>.09f && ratio<.12f);
+        if(el==90)assert(fabsf(ratio-1.f)<.001f);
         ++views;
     }
     unsigned count=0;
@@ -286,16 +297,17 @@ inline void projectionTests(){
             const auto& pose=draw.pose;
             assert(pose.position[0]==0 && pose.position[2]==0 && fabs(pose.position[1]-27.025)<1.e-6);
             assert(pose.y.y>0 && pose.x.cross(pose.y).dot(pose.z)>0);
-            const float size=float(fmin(1.,a.gap/radius));
-            for(unsigned i=0;i<segments*2;i++){
+            const auto normal=Vec{-sx,1,-sz}*(1.f/sqrtf(1+sx*sx+sz*sz));
+            const float size=sqrtf(pose.y.dot(pose.y));
+            assert(size>0 && size<1.00001f);
+            for(unsigned i=0;i<Ring::verts;i++){
                 const auto q=pose.dir(ring.v[i].pos);
-                assert(fabsf(q.y-sx*q.x-sz*q.z)<1.e-6f);
-                assert(fabsf(sqrtf(q.dot(q))-(i%2?radius:radius-.031f)*size)<1.e-6f);
+                assert(fabsf(q.dot(normal)-ring.v[i].pos.y*size)<1.e-6f);
                 assert(pose.position[1]+q.y<h);
             }
         }
     }
-    printf("PASS. Ground ring, tooth clearance, auto-hide and lift across %u surface cases, natural foreshortening across %u views.\n",count,views);
+    printf("PASS. Ground ring, tooth clearance, auto-hide and lift across %u surface cases, visible rim across %u views.\n",count,views);
 }
 inline void benchmark(){
     Surface point{};unsigned lookups=0;
