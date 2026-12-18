@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include "controls.hpp"
 #include "excavator.hpp"
+#include "script_screen.hpp"
 #include "rock_surface.hpp"
 #include "excavator_page.hpp"
 #include "preferences.hpp"
