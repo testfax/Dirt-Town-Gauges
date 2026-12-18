@@ -57,7 +57,7 @@ def run_tests(compiler, games, probes, standalone):
             return
         subprocess.run([str(exe)], check=True)
         resolver = exe
-        for test in ("hauler", "hauler_clearance", "auto_dump", "excavator_runtime", "seat_memory"):
+        for test in ("hauler", "hauler_clearance", "auto_dump", "excavator_runtime", "seat_memory", "scripted"):
             exe = Path(folder) / (test + (".exe" if os.name == "nt" else ""))
             subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",
                             "-I", str(SRC), str(ROOT / "tests" / (test + ".cpp")),
@@ -108,7 +108,7 @@ def build(zig, sdk):
     direct = OUTPUT / f"DirtTownGauges_{version}.zip"
     with zipfile.ZipFile(direct, "w") as out:
         for key in ("DirtTownGauges.dll", "mod.toml"):
-            info = zipfile.ZipInfo("DirtTownGauges/" + key, (2026, 12, 16, 0, 0, 0))
+            info = zipfile.ZipInfo("DirtTownGauges/" + key, (2026, 12, 18, 21, 30, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             out.writestr(info, files[key], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
@@ -116,6 +116,11 @@ def build(zig, sdk):
         if check.testzip() or any(check.read("DirtTownGauges/" + key) != files[key]
                                   for key in ("DirtTownGauges.dll", "mod.toml")):
             raise SystemExit("ExtractToMods verification failed")
+    # Give the same-version field build a distinct download name. The
+    # loader still needs the normal file and folder names inside the ZIP.
+    labelled = OUTPUT / f"DirtTownGauges_{version}_R9350-Native.zip"
+    labelled.write_bytes(direct.read_bytes())
+    print(labelled)
     print(direct)
     print("SHA-256", hashlib.sha256(direct.read_bytes()).hexdigest())
     print(archive)
