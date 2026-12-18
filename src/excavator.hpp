@@ -35,9 +35,15 @@ struct Screen {
 inline int tonnes(double kg){
     return kg>=0 && kg<99995 ? int(floor(kg*.1+.5)) : -1;
 }
+// This table is recovered from the excavator's articulated pose and
+// independent tool, drive and cab readers. It identifies the native
+// machine implementation regardless of its shop name or delivery suffix.
+inline bool nativeMachine(uintptr_t game,uintptr_t machine,const Profile& p){
+    return p.table && machine && read<uintptr_t>(machine)==game+p.table;
+}
 inline Screen sample(uintptr_t game,uintptr_t m,const Profile& p,const Screen& prior,uintptr_t site=0){
     Screen s{};
-    if(!stockMachine(game,m,p.table,Equipment::Excavator))return s;
+    if(!nativeMachine(game,m,p))return s;
     s.machine=m;
     s.slope=attitude(read<float>(m+layout.excavator.f.basis+4),read<float>(m+layout.excavator.f.basis+20),read<float>(m+layout.excavator.f.basis+36));
     s.alert=warning(s.slope.incline,prior.machine==m?prior.alert:Alert::Normal);

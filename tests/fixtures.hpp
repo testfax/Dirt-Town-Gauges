@@ -12,5 +12,5 @@ inline void mockFields(bucket::Profile& p){
     p.siteTick=p.hauler.f.time;
     p.stock={8,0,0,{true,true,true,true}};
     p.curlRow=17;p.bedRow=14;
-    p.keys={0,104,4,0x14,0x10,3,5,2,6,9,7,5,4};
+    p.keys={0,104,4,0x14,0x10,3,5,2,6,9,7,5,4,0x80,10,11,7,0x48};
 }

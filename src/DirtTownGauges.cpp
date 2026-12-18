@@ -11,6 +11,8 @@
 #include "preferences.hpp"
 #include "rotator.hpp"
 #include "discovery.hpp"
+#include "travel.hpp"
+#include "script_data.hpp"
 #include <stdlib.h>
 
 namespace {
@@ -109,6 +111,8 @@ Action actions[]={{{&controls::levelSpec}},{{&controls::holdSpec}},{{&controls::
 #include "hauler_runtime.hpp"
 #include "rotator_runtime.hpp"
 #include "excavator_runtime.hpp"
+struct Buffer { uint8_t* data;size_t size;size_t capacity;uintptr_t unused; };
+#include "script_runtime.hpp"
 void *oldInit=nullptr,*oldPoll=nullptr,*oldDefault=nullptr;
 void *oldMenu=nullptr,*oldContext=nullptr,*oldF1Filter=nullptr;
 volatile LONG contextChecked=0;
@@ -119,6 +123,12 @@ bool parseDefault(uint8_t device,uint8_t kind,const controls::View* text,int alt
     // own default only, ask the game to parse the complete key combination.
     // This happens before the game copies defaults and reads user overrides.
     if(device==0 && kind==0 && alt==0 && text && slot){
+        for(auto spec:travel::buttons)if(text->str==spec->key && text->size==strlen(spec->key)){
+            auto source=slot->primary;
+            if(!((ParseSource)(game+layout.parseSource))(device,text,&source))
+                source=controls::factoryBinding(*spec).device[0].primary;
+            slot->primary=source;return true;
+        }
         for(auto& action:actions)if(action.binding.matches(*text)){
             auto source=slot->primary;
             if(!((ParseSource)(game+layout.parseSource))(device,text,&source))
@@ -180,13 +190,26 @@ void installSwitches(controls::Registry* reg,controls::Bindings* loaded,bool men
         }else if(menu && InterlockedExchange(&action.menuLogged,1)!=1)
             ml->Log(MOD,"Controls menu read %s at row %d.",title,index);
     }
+    __try {
+        auto& fleet=scripted::controlsForSeat;
+        auto before=fleet.used;
+        fleet.install(reg,gameAlloc,gameFree,loaded);
+        for(unsigned i=before;i<fleet.used;++i){
+            auto& v=fleet.models[i];
+            ml->Log(MOD,"Excavator %s. Travel %d, Travel Steer %d, Depth Perception %d, Previous %d, Next %d.",
+                v.id,v.index[0],v.index[1],v.index[2],v.index[3],v.index[4]);
+            if(v.gradeRow>=0)ml->Log(MOD,"R 9350 Hold grade while held row %d, inherited binding row %d.",v.gradeRow,v.stockHeld);
+            ml->Log(MOD,"Excavator %s Travel group. Left track %d, right track %d, combined axes %d and %d.",
+                v.id,v.left,v.right,v.combined[0],v.combined[1]);
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER){ml->Log(MOD,"Skipped invalid scripted control rows.");}
 }
 controls::Registry* registryForInit(){
     auto* reg=((GetRegistry)oldInit)();
     installSwitches(reg,nullptr,false);
     return reg;
 }
-// Skip all writes for existing rows, including explicitly unbound ones.
+// Recheck grouping on menu rebuild without replacing saved bindings.
 void ensureSwitch(controls::Bindings* b,bool menu){
     if(!b)return;
     __try {
@@ -233,7 +256,28 @@ void* pollControls(void* out,const controls::Bindings* bindings,uint8_t context,
         if(context!=controls::inputContext(action.binding.spec->context))InterlockedExchange(&action.pending,0);
         else if(down && !previous)InterlockedExchange(&action.pending,1);
     }
-    return ((Poll)oldPoll)(out,bindings,context,input,arg5,arg6,arg7,dt);
+    auto result=((Poll)oldPoll)(out,bindings,context,input,arg5,arg6,arg7,dt);
+    __try {
+        auto& fleet=scripted::controlsForSeat;
+        const unsigned motion=fleet.poll(poll,out);
+        // Report the first nonzero command on each axis once per session.
+        static unsigned reported=0;
+        if(fleet.last && !(reported&4u)){
+            reported|=4u;
+            ml->Log(MOD,"Scripted input ready for %s. Matched game controls owner %d, context %d.",
+                    fleet.last->id,fleet.last->owner,int(context));
+        }
+        if(motion & ~reported){
+            const unsigned fresh=motion & ~reported;
+            reported|=motion;
+            if(fresh&1)ml->Log(MOD,"Excavator Travel sent to both tracks on %s.",fleet.last->id);
+            if(fresh&2)ml->Log(MOD,"Excavator Travel Steer sent to both tracks on %s.",fleet.last->id);
+        }
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER){
+        if(!InterlockedExchange(&scripted::warningOnce,1))ml->Log(MOD,"Skipped invalid scripted travel input.");
+    }
+    return result;
 }
 blade::Profile dozer{};
 blade::Sampler meter{};
@@ -380,13 +424,14 @@ void tick(uintptr_t site){
         if(site && layout.playerMode && read<int>(site+layout.playerMode)==2)m=ml->Controlled(site);
     } __except(EXCEPTION_EXECUTE_HANDLER){m=0;}
     digger::tick(site,m);
+    scripted::tick(site,m);
     sampleDozer(site,m);
     truck::sample(site,m);
     loaderSwitches::tick(site,m);
 }
 // The game's private file buffer uses the 64-bit libstdc++ string layout.
 // Use the same CRT allocator as the game's string operator new and delete.
-struct Buffer { uint8_t* data;size_t size;size_t capacity;uintptr_t unused; };
+
 using ReadMesh=uintptr_t(*)(const void*,Buffer*);
 using DrawLoader=void(*)(uintptr_t,const LiveMesh*,uint32_t,uintptr_t,uintptr_t,uintptr_t,ItemList*);
 using ReadCoarse=bool(*)(const void*,uint64_t,LiveMesh*,void*);
@@ -398,6 +443,7 @@ void modify(const void* path,Buffer& file){
     Asset a{};
     Fit mount{};
     if(!a.parse(file.data,file.size,shelfEnabled || digger::markerReady || truck::enabled))return;
+    if(path && scripted::fit(a,read<ItemId>(uintptr_t(path)),file))return;
     if(truck::enabled && path && (a.find("cab_lever_hoist")>=0 || a.find("cab_lever_hoist_knob")>=0)
        && blade::stockPath(read<blade::Path>(uintptr_t(path)))){
         hauler::Mount mt{};
@@ -497,10 +543,11 @@ uintptr_t loadMesh(const void* path,Buffer* out){
 // During this synchronous load only, present its matching range prefix.
 // The file hash and native checks are unchanged. The new instrument has
 // no coarse triangles and is only detailed up close.
-bool loadCoarse(const void* file,uint64_t hash,LiveMesh* mesh,void* error){
-    auto originalReader=(ReadCoarse)oldCoarse;
+void* oldScriptCoarse=nullptr;
+template<bool Official=false> bool loadCoarse(const void* file,uint64_t hash,LiveMesh* mesh,void* error){
+    auto originalReader=(ReadCoarse)(Official?oldScriptCoarse:oldCoarse);
     unsigned start=0;
-    if(!mesh || (!panelRange(*mesh,start) && !blade::panel(*mesh,start) && !excavator::panel(*mesh,start) && !hauler::panel(*mesh,start)))return originalReader(file,hash,mesh,error);
+    if(!mesh || (!panelRange(*mesh,start) && !blade::panel(*mesh,start) && !excavator::panel(*mesh,start) && !hauler::panel(*mesh,start) && !cabcopy::panel(*mesh,start)))return originalReader(file,hash,mesh,error);
     auto end=mesh->rangeEnd;
     bool ok=false;
     __try {
@@ -565,13 +612,15 @@ bool resolve(){
 template<class T>bool install(uint32_t site,uint32_t dest,T replacement,void** saved){
     return site && dest && ml->HookCall(MOD,site,dest,(void*)replacement,saved) && *saved;
 }
+#include "native_cab.hpp"
 void start(){
+    ml->Log(MOD,"R9350-Native build active. DirtTownGauges 1.1.1.");
     LARGE_INTEGER freq{},before{},after{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&before);
     bool usable=resolve();
     QueryPerformanceCounter(&after);
-    ml->Log(MOD,"v1.1.0 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
+    ml->Log(MOD,"v1.1.1 game %s. Startup discovery %.2f ms. Cab=%d payload=%d labels=%d hydraulics=%d controls=%d F1=%d.",
             ml->game_id?ml->game_id:"unknown",
             freq.QuadPart?1000.0*(after.QuadPart-before.QuadPart)/freq.QuadPart:0.0,
             layout.instruments,layout.payloadKg!=0,layout.toolInterface!=0,layout.autoLevel,
@@ -594,7 +643,7 @@ void start(){
     bool subscribed=ml->Controlled && ml->Subscribe && ml->Subscribe(MOD,ML_TICK,(void*)tick);
     auto& ex=layout.excavator;
     digger::screenReady=ex.screen() &&
-        install(ex.source,ex.lookup,digger::identify,&digger::oldSource) &&
+        install(ex.source,ex.lookup,oem::identify,&digger::oldSource) &&
         install(ex.text[0],ex.drawText,digger::text<0>,&digger::oldText[0]) &&
         install(ex.text[1],ex.drawText,digger::text<1>,&digger::oldText[1]) &&
         install(ex.text[2],ex.drawText,digger::text<2>,&digger::oldText[2]) &&
@@ -612,7 +661,7 @@ void start(){
     // Hook the mesh reader last so that partial setup cannot append geometry
     // without a matching draw callback and distance-mesh reader.
     bool roof=layout.sharedMesh && gameAlloc && gameFree &&
-        install(layout.coarseCall,layout.readCoarse,loadCoarse,&oldCoarse);
+        install(layout.coarseCall,layout.readCoarse,loadCoarse<false>,&oldCoarse);
     loaderPanel=roof && layout.instruments && dial.build() &&
         install(layout.loaderDrawCall,layout.drawParts,drawLoader,&oldDraw);
     shelfEnabled=roof && subscribed && dozer.table && sliceBudget>0 && blade::build(shelf) &&
@@ -621,8 +670,25 @@ void start(){
         install(ex.itemCall,ex.finishItem,digger::item,&digger::oldItem);
     truck::enabled=roof && subscribed && layout.playerMode && layout.hauler.table &&
         install(layout.hauler.call,layout.hauler.draw,truck::draw,&truck::originalDraw);
-    roof=roof && (loaderPanel || shelfEnabled || digger::markerReady || truck::enabled) &&
+    if(ml->Setting)ml->Setting(MOD,"excavator ids",scripted::controlsForSeat.ids,sizeof scripted::controlsForSeat.ids-1);
+    scripted::ready=roof && subscribed && layout.scriptParts && layout.stock.classSource && layout.keys.modContext &&
+        install(layout.scriptDraw[0],layout.scriptParts,scripted::draw<0>,&scripted::oldDraw[0]) &&
+        install(layout.scriptDraw[1],layout.scriptParts,scripted::draw<1>,&scripted::oldDraw[1]);
+    const bool packed=scripted::ready && layout.scriptParse && layout.scriptParseSite && layout.scriptCoarseSite &&
+        install(layout.scriptCoarseSite,layout.readCoarse,loadCoarse<true>,&oldScriptCoarse) &&
+        install(layout.scriptParseSite,layout.scriptParse,scripted::decode,&scripted::oldParse);
+    ml->Log(MOD,"Format 2 excavator model reader=%d. Delivered machine IDs and track grouping enabled.",packed);
+    roof=roof && (scripted::ready || loaderPanel || shelfEnabled || digger::markerReady || truck::enabled) &&
         install(layout.meshReadCall,layout.readFile,loadMesh,&oldReader);
+    scripted::ready=scripted::ready && (roof || packed);
+    scripted::nativeEnabled=scripted::ready && digger::screenReady && digger::pagesReady && oem::enable();
+    auto& native=layout.native;
+    bool grade=scripted::nativeEnabled && install(native.parse,native.decoder,oem::plan,&oem::oldPlan);
+    if(!grade)native.parse=0;
+    bool response=scripted::ready && install(native.step,native.update,scripted::jointStep,&scripted::oldUpdate);
+    ml->Log(MOD,"R 9350 native screen=%d grade reader=%d ram feedback=%d.",scripted::nativeEnabled,grade,response);
+    ml->Log(MOD,"Excavator travel %u/%u. Scripted screens=%d, ram response=%d, pump=%d, bodies=%d.",
+        layout.keys.travel,layout.keys.steer,scripted::ready,layout.scriptRams,layout.scriptFlow,layout.scriptBodies);
     loaderPanel=loaderPanel && roof;
     shelfEnabled=shelfEnabled && roof;
     truck::enabled=truck::enabled && roof;
@@ -671,7 +737,7 @@ void start(){
     if(!ready){
         ml->Log(MOD,"Auto Level and Angle Hold off. Hydraulics or local simulation checks unavailable.");
         // The excavator switch does not depend on wheel loader hydraulics.
-        if(!assist::ready && !wrist::ready && ((!digger::markerReady && !digger::pagesReady) || !ex.switchRow))return;
+        if(!scripted::ready && !assist::ready && !wrist::ready && ((!digger::markerReady && !digger::pagesReady) || !ex.switchRow))return;
     }
     // Without a verified controls ABI, the normal loader shortcut still works.
     // Install the default parser before any callback that can add the new rows.

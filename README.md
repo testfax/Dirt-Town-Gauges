@@ -1,8 +1,71 @@
-# DirtTownGauges 1.1.0
+# DirtTownGauges 1.1.1
 
-[Extract into mods](downloads/DirtTownGauges_1.1.0.zip?raw=1) · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install)
+[Extract into mods](downloads/DirtTownGauges_1.1.1.zip?raw=1) · [Leave zipped](downloads/DirtTownGauges.zip?raw=1) · [Installation](#install) · [Build from source](#build)
 
-Version 1.1.0 adds a second cab screen page to the stock excavator. Use **Left Alt + Page Down** for compaction and hydraulics. **Left Alt + Page Up** returns to the digging display. Existing key assignments carry over. Close the game and replace the DLL and manifest together.
+Version 1.1.1 adds excavator travel bindings and a two-page cab panel for the Liebherr R 9350. Replace the Gauges DLL and manifest together with the game closed. The R 9350 and Dirt Town files stay unchanged.
+
+### Identifying the R9350-Native build
+
+This build keeps version 1.1.1. Close Dirt Town. Extract the **contents** of `DirtTownGauges_1.1.1.zip` into the game's `mods` directory and overwrite the existing files in `DirtTownGauges`. The DLL should be at `mods/DirtTownGauges/DirtTownGauges.dll`. An existing extracted mod can take priority over a ZIP. Leave your saved bindings and the machine's own files in place.
+
+After restarting, check `mods/modloader.log` for `DirtTownGauges: R9350-Native build active`. The version number alone cannot distinguish earlier 1.1.1 builds. On entering the machine, `Scripted input ready for liebherr_r9350` confirms the game supplied the matching controls for the local seat.
+
+## Excavator travel and switches
+
+Open **Controls → Excavator → Travel** for the native excavator. For the format 2 Liebherr, use its machine-specific controls. Both support keyboard, gamepad and HID joystick assignments.
+
+| Section | Control | Assignment |
+| --- | --- | --- |
+| Travel | Travel | Forward / Reverse |
+| Travel | Travel Steer | Left / Right |
+| Switches | Depth Perception | Left Alt + P |
+| Switches | Screen Page Previous | Left Alt + Page Up |
+| Switches | Screen Page Next | Left Alt + Page Down |
+
+Gauges moves **Left track** and **Right track** into **Travel** for each detected scripted excavator. This changes the section only. The track IDs, existing bindings and device overrides stay in place. Brake, swing and the arm controls stay in their original sections.
+
+The combined controls start unbound on a fresh installation. Assign **Travel** to the forward and reverse pedals and **Travel Steer** to a steering axis or two buttons. If you already assigned them, keep those bindings. The stock excavator keeps its native axes.
+
+The game reads each combined axis using an unused channel on the selected machine. Gauges combines those values with direct track input, limits each track to its full range and clears the temporary channels before simulation. Steering at rest pivots the tracks. Avoid assigning a single input to both a direct track and a combined control. If all channels are in use, Gauges reads the corresponding binding directly.
+
+### Liebherr R 9350
+
+On supported builds, Gauges uses the installed game's excavator screen renderer for the paperdoll, bucket outline, ground profile and grade line. It uses the R 9350's five moving parts and maps the longer arm to the stock display scale. The terrain samples and numerical measurements use real world distances. The only additional geometry on this path is for the perception ring, which has three times the normal diameter on the 9350.
+
+### Grade Hold on the R 9350
+
+Open the 9350's **Controls → Grade Hold**. The game supplies **Hold grade**, **Tilt lock**, **Hold offset**, **Grade group**, **Hold offset down** and **Hold offset up** when it accepts the grade configuration. **Hold grade while held** uses your stock excavator binding until you assign the 9350 its own. **Grade grid** remains under **Menus** and uses the shared game setting.
+
+Choose a grade group with grade sticks, then toggle Hold grade or press and hold the momentary control. The R 9350 has a fixed bucket and no tiltrotator. Gauges adjusts the boom toward the selected grade with the chosen offset. The boom lever takes priority above 10% input. The assist stops within 2 cm of the target and limits its correction to 55% boom input. There is no powered tilt axis for Tilt lock to move.
+
+Gauges adds the grade declaration to a temporary copy of the matching R 9350 machine description during loading. It leaves existing grade declarations alone. The original model and scripts stay on disk. The native renderer and grade adapter require verified game interfaces. Other scripted rigs and unsupported screen layouts retain the earlier mesh display where available.
+
+### R 9350 readings
+
+Blade and bucket measurements are separate. On the R 9350, tonnage estimates the mass of grains inside the bucket shell using material densities. It excludes solid rocks. The scan visits up to 2,048 grains per tick and pauses on the compaction page. Depth Perception draws the ring on terrain, loose piles and solid rocks.
+
+Page 2 samples seven stations on each track. Bucket Floor shows `-.-` until an active soil contact falls on the flat plate, clear of the teeth, back and side walls. Hydraulic response uses the stock ram formula. A demand at or below 10% of full rate reads 100%. Above that, each physics step compares the target movement the game retained with the movement requested in that direction. Each value is limited to 0–100%. Pump flow uses the stock power and smoothing calculation with the scripted joints' impulses and rates. The 9350 has no separate pump limit in its description, so the calculation assumes its 2 MW engine rating and a 0.5 s response time. The instrument reports 100% available flow at idle. The pump reading is an estimate. Green starts at 80%, yellow at 60%, and red covers readings below 60%. The R 9350 has no thumb ram or native tiltrotator. Its thumb row reads `--`. Reset Tilt & Turn and Lock Tilt & Turn remain native excavator functions.
+
+### Compatibility
+
+Native excavators use the verified excavator implementation. Scripted machines are identified by an owner-matched pair of tracks, swing or slew, boom, stick or arm, and bucket or curl axes. For an excavator with different arm control names, set `excavator ids` in `mod_configs/DirtTownGauges.ini` to its exact item ID. Separate multiple IDs with commas. Both `track_left` and `track_right` axes are required. The R 9350 needs no INI entry.
+
+A compatible scripted screen needs the base, house, boom, stick and bucket parts, plus `cab_screen`, `cab_screen_x` and `cab_screen_y` on the house. A name cannot supply missing geometry. R 9350 soil sampling and payload calculations only run when the model dimensions match. Other rigs can show unavailable readings.
+
+Gauges recognizes the plain machine ID and the delivered form, including numbered instances. For example, `delivered_liebherr_r9350` uses the controls registered for `liebherr_r9350`. Separate machines retain their own switch settings. The format 2 reader builds the screen on a temporary copy and keeps the original model data. If the fitted model exceeds the 16 MiB limit or the reader rejects it, the original model loads.
+
+Check `mods/modloader.log` for these messages after a full restart, entering the cab and using both inputs.
+
+- `R 9350 native screen=1 grade reader=1 ram feedback=1` confirms all three interfaces loaded.
+- `R 9350 grade hold accepted` confirms the game accepted the temporary grade configuration.
+- `R 9350 native excavator paperdoll and grade screen submitted` confirms the game's renderer selected the 9350.
+- `Format 2 excavator model reader=1` confirms the reader is available.
+- `Format 2 cab accepted` confirms the game accepted the fitted mesh.
+- `Occupied excavator liebherr_r9350` confirms the seat matched its controls.
+- `Scripted excavator cab submitted` confirms Gauges submitted the panel. A full set of parts reports `1f`.
+- `Excavator Travel sent to both tracks` and `Excavator Travel Steer sent to both tracks` report the first nonzero input on each axis per session.
+
+Offline checks cover two executable layouts, simulated control inputs and the R 9350 v3 mesh. The tests simulate the callbacks. Cab placement, flicker, grid visibility, grade response, physical controllers and frame times still need a live run.
 
 ## Returning to the cab
 
@@ -241,10 +304,10 @@ Use Windows x64 and [Dirt Town Mod Loader](https://github.com/veilednet/DirtTown
 
 Choose one installation method for the `mods` folder beside `dirttown.exe`.
 
-- **Extract** `DirtTownGauges_1.1.0.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
+- **Extract** `DirtTownGauges_1.1.1.zip` into `mods`. Check that `mods/DirtTownGauges/` contains both `DirtTownGauges.dll` and `mod.toml`.
 - **Leave zipped** by placing `DirtTownGauges.zip` directly in `mods`. An extracted folder takes priority over a ZIP.
 
-Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v1.1.0` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
+Enter a wheel loader and look up and right. In `mods/modloader.log`, look for `DirtTownGauges: v1.1.1` and `First 3D cab instrument submitted with 14 fixed draw slots.` Existing in-game assignments take priority over the INI fallback keys. See [controls and troubleshooting](docs/usage.txt).
 
 For the stock dozer, look for `Stock dozer instruments ready` on startup, `Stock dozer shelf fitted` when its model loads and `Stock dozer gauges submitted` on the first successful draw. The last line identifies which mount was used. It confirms the draw request. In the cab, check that all three instruments sit clear of the grade screen.
 
@@ -274,3 +337,6 @@ c++ -std=c++17 -O2 -Isrc tests/excavator_runtime.cpp -o /tmp/dtg-excavator-test
 ```
 
 To reproduce the projected preview, compile `tests/hauler_clearance.cpp` with the same include path and run it with `--svg`, redirecting stdout to an SVG file. Running without that option tests four fitted camera models across five dial positions with nine readings each. For separate face details, compile `tests/hauler_preview.cpp` and redirect its output to an SVG file.
+
+
+To check a local R 9350 model, compile `tests/scripted.cpp` with C++17 and the `src` include directory. Run it with the path to `liebherr_r9350.mesh` and an optional second argument giving the path to `liebherr_r9350.toml`. With no argument it uses a small synthetic rig. The model is never packaged. Compile `tests/cab_preview.cpp` the same way and redirect standard output to SVG for a preview of the legacy mesh fallback. The native screen requires a running game.

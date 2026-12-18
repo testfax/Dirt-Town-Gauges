@@ -139,6 +139,10 @@ inline bool probe(const char* path,bool reportOnly=false){
         ok&=row("Auto Dump, rate controls and bed axis",truck.automatic() && p.bedRow!=UINT32_MAX);
         ok&=row("Controls, Switches and F1",p.controls && p.f1Site);
         ok&=row("Cab mesh and active player",p.sharedMesh && p.playerMode);
+        ok&=row("Excavator travel and HID channels",p.keys.travel && p.keys.steer && p.keys.excavatorMask && p.keys.modContext && p.keys.modOutput);
+        ok&=row("Format 2 model and distance readers",p.scriptParseSite && p.scriptCoarseSite && p.scriptParse);
+        ok&=row("R 9350 native cab, grade and ram response",p.native.gate && p.native.parse && p.native.step);
+        ok&=row("Format 2 cab, bodies and hydraulic data",p.scriptParts && p.scriptBodies && p.scriptRams && p.scriptFlow);
         puts("Static checks only. Mesh fitting, hook installation and driving require the running game.");
         return ok;
     }
@@ -154,6 +158,14 @@ inline bool probe(const char* path,bool reportOnly=false){
     assert(ex.cutForce==0x19c4 && ex.toolSpec);
     printf("Excavator tips %d, caught rock mass %d.\n",ex.toolTips,ex.heldRocks);
     assert(ex.toolTips && ex.heldRocks);
+    assert(p.native.gate && p.native.step && p.native.parse && p.native.area && p.native.sample);
+    puts("PASS. Native cab gate, diagram and grade calls, machine plan and joint response reader.");
+    assert(p.keys.travel && p.keys.steer && p.keys.excavatorMask && p.keys.modOutput && p.keys.modContext);
+    assert(p.scriptParts && p.scriptDraw[0] && p.scriptDraw[1] && p.scriptRams && p.scriptBodies && p.scriptFlow);
+    assert(p.scriptParseSite && p.scriptCoarseSite && p.scriptParse &&
+           im.target(p.scriptParseSite)==p.scriptParse && im.target(p.scriptCoarseSite)==p.readCoarse);
+    puts("PASS. Separate format 2 packed mesh decoder, size cap, primitive limits and distance reader.");
+    puts("PASS. Scripted cab renderers, ram channels, bodies, pump, native travel and scripted HID controls.");
     const auto& pg=ex.page;
     assert(pg.rect && pg.ram && pg.pump && pg.flow && pg.remote && pg.profile &&
            pg.poses && pg.cell && pg.origin && pg.size && pg.step==ex.f.step && pg.soil);
