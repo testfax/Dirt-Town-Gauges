@@ -1,4 +1,47 @@
-DirtTownGauges 1.1.0
+DirtTownGauges 1.1.1
+
+R9350-Native build. Close Dirt Town and extract the mod ZIP into mods.
+Overwrite the files inside the existing DirtTownGauges folder.
+After restarting, check mods/modloader.log for "R9350-Native build active".
+
+EXCAVATOR TRAVEL AND LIEBHERR R 9350
+
+Use Controls > Excavator > Travel or the R 9350's own Travel section.
+Bind Travel to Forward / Reverse and Travel Steer to Left / Right.
+Both accept keyboard, gamepad or HID joystick input. New scripted axes
+start unassigned. Keep your existing assignments when updating.
+Gauges moves the original Left track and Right track rows into Travel
+on detected excavators. Use separate bindings for the combined axes
+and direct track controls to avoid adding the same input twice.
+
+Under Switches use Depth Perception (Alt+P), Screen Page Previous
+(Alt+Page Up) and Screen Page Next (Alt+Page Down). The R 9350 has
+four hydraulic rams. The absent thumb displays --. It has no native
+tiltrotator. Tonnage is a grain mass estimate. Floor readings require
+direct contact with the flat shell. See README.md for model support.
+
+Select a grade group in the machine's Grade Hold section. Hold grade
+toggles boom assistance. Hold grade while held follows the stock
+excavator binding unless rebound on this machine. Adjust the offset
+using the original grade keys. Manual boom input above 10% takes
+priority. Grade grid stays in Menus. The fixed bucket has no tilt axis.
+The perception ring is three times larger on this machine.
+
+Page 2 follows the native ram response calculation for both directions.
+Pump flow is estimated using motor impulses, a 2 MW limit and 0.5 s
+response. At idle the available flow returns to 100%.
+
+Check mods/modloader.log for these lines on a supported build.
+R 9350 native screen=1 grade reader=1 ram feedback=1
+R 9350 grade hold accepted
+R 9350 native excavator paperdoll and grade screen submitted
+
+Leave "excavator ids" empty for the R 9350. For unusual arm names use
+exact item IDs separated by commas. Both track axes are required.
+Delivered R 9350 instances use the same controls automatically.
+Look in mods/modloader.log for "Format 2 cab accepted", "Occupied
+excavator" and "Scripted excavator cab submitted". Each combined
+axis logs its first nonzero command to both tracks once per session.
 
 STOCK VEHICLES
 
@@ -362,7 +405,7 @@ https://github.com/veilednet/DirtTownModLoader/releases
    If the new file already exists, copy only the shortcut values you want.
    In-game switch assignments keep their existing IDs.
 3. Install one package in the mods folder beside dirttown.exe.
-   - Extract DirtTownGauges_1.1.0.zip into mods to get
+   - Extract DirtTownGauges_1.1.1.zip into mods to get
      mods/DirtTownGauges/DirtTownGauges.dll and mod.toml.
    - Or place DirtTownGauges.zip intact in mods. An extracted folder
      takes priority, so move any extracted copy out of mods first.
@@ -384,7 +427,7 @@ After opening Controls, look for "Controls menu read Angle Hold" and
 the hooks message confirms that the shortcut panel hook is active.
 
 AFTER A GAME UPDATE
-Version 1.1.0 locates game functions and vehicle fields once at startup.
+Version 1.1.1 locates game functions and vehicle fields once at startup.
 It keeps the results in memory for that session. A new game ID alone
 does not disable Gauges. A changed game layout can still need an update.
 
