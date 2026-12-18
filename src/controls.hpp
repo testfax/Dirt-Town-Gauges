@@ -72,7 +72,8 @@ struct Control {
     uint8_t action,dispatch,axis,global,flags[4];
     const char *data[3];
     uint16_t machines;
-    uint8_t options[22];
+    uint8_t options[6];
+    const char *positive,*negative;
     int32_t owner;
     uint8_t custom[4];
 };
@@ -81,7 +82,8 @@ struct Control {
 // another mod's similarly named entry cannot be picked up by this test.
 inline bool f1Row(const Control& row){
     return (((row.id==levelId || row.id==holdId) && row.scope==layout.keys.loaderScope) ||
-            ((row.id==depthId || pageId(row.id)) && row.scope==layout.keys.excavatorScope) ||
+            ((row.id==depthId || pageId(row.id)) && row.scope==layout.keys.excavatorScope &&
+             row.machines==layout.keys.excavatorMask) ||
             (rotatorId(row.id) && row.scope==layout.keys.excavatorScope &&
              row.machines && row.machines==layout.excavator.rot.mask) ||
             ((row.id==autoDumpId || row.id==fasterId || row.id==slowerId) &&
@@ -93,7 +95,7 @@ struct Text {const char* str;size_t size;char local[16];};
 // The registry stores non-owning pointers. Keep all backing storage alive.
 struct Definition { uint8_t unused[0x88]; Vector<Text> keys,pad,stick; uint8_t tail[8]; };
 struct Registry {Vector<Control> rows;uint8_t unused[0x68];Vector<Definition*> definitions;};
-static_assert(sizeof(Control)==104 && offsetof(Control,machines)==0x48 && offsetof(Control,owner)==0x60);
+static_assert(sizeof(Control)==104 && offsetof(Control,machines)==0x48 && offsetof(Control,positive)==0x50 && offsetof(Control,owner)==0x60);
 static_assert(sizeof(Definition)==0xd8 && offsetof(Definition,keys)==0x88 && sizeof(Text)==32);
 static_assert(offsetof(Registry,definitions)==0x80);
 using Alloc=void*(*)(size_t);
@@ -138,6 +140,7 @@ inline DeviceSet factoryBinding(const SwitchSpec& spec=levelSpec){
         empty.modifierCode=-1;empty.direction=1;
         s={empty,empty,empty,empty};
     }
+    if(!spec.scancode)return value;
     auto& primary=value.device[0].primary;
     primary.type=1;primary.code=spec.scancode;primary.modifier=1;primary.modifierCode=226;
     return value;
@@ -163,6 +166,48 @@ inline int axis(const Registry* reg,bool bed){
     const auto& k=layout.keys;
     return a.kind==2 && a.scope==(bed?k.haulerScope:k.loaderScope) &&
         a.axis==(bed?k.armAxis:k.curlAxis) && (!bed || a.machines==k.armMask)?i:-1;
+}
+// Publish all parallel arrays together. Existing rows are looked up by ID
+// and definition identity, including overrides deliberately cleared in the UI.
+inline int registerRow(Registry* reg,Alloc alloc,Free release,Bindings* loaded,
+                       const Control& row,Definition* definition,const DeviceSet& binding){
+    if(!reg || !row.id || !definition)return -1;
+    auto& rows=reg->rows;
+    auto& defs=reg->definitions;
+    size_t n=(uintptr_t(rows.end)-uintptr_t(rows.first))/sizeof(Control);
+    if(!n || n>=8192 || !check(rows,n) || !check(defs,n))return -1;
+    const auto existing=locate(rows,n,row.id);
+    if(existing!=-1)return existing>=0 && defs.first[existing]==definition?existing:-1;
+    if(loaded && (!check(loaded->current,n) || !check(loaded->defaults,n) ||
+                  !check(loaded->overrides,n)))return -1;
+    auto* rowBuffer=reserve(rows,n,alloc);
+    auto* defBuffer=reserve(defs,n,alloc);
+    auto* active=loaded?reserve(loaded->current,n,alloc):nullptr;
+    auto* defaults=loaded?reserve(loaded->defaults,n,alloc):nullptr;
+    auto* overrides=loaded?reserve(loaded->overrides,n,alloc):nullptr;
+    if(!rowBuffer || !defBuffer || (loaded && (!active || !defaults || !overrides))){
+        if(rowBuffer && rowBuffer!=rows.first)release(rowBuffer);
+        if(defBuffer && defBuffer!=defs.first)release(defBuffer);
+        if(active && active!=loaded->current.first)release(active);
+        if(defaults && defaults!=loaded->defaults.first)release(defaults);
+        if(overrides && overrides!=loaded->overrides.first)release(overrides);
+        return -1;
+    }
+    if(loaded){
+        auto* beforeActive=append(loaded->current,active,n,binding);
+        auto* beforeDefaults=append(loaded->defaults,defaults,n,binding);
+        // This moves only the vector headers. Device overrides remain owned
+        // by the new array and keep their original allocated payloads.
+        auto* beforeOverrides=append(loaded->overrides,overrides,n,{});
+        if(beforeActive)release(beforeActive);
+        if(beforeDefaults)release(beforeDefaults);
+        if(beforeOverrides)release(beforeOverrides);
+    }
+    auto* oldDefs=append(defs,defBuffer,n,definition);
+    auto* oldRows=append(rows,rowBuffer,n,row);
+    if(oldDefs)release(oldDefs);
+    if(oldRows)release(oldRows);
+    return int(n);
 }
 struct Switch {
     const SwitchSpec* spec=&levelSpec;
@@ -192,48 +237,19 @@ struct Switch {
            strcmp(section.section,"SWITCHES"))return -1;
         if(haul && (anchor.kind!=2 || anchor.axis!=k.armAxis || anchor.machines!=k.armMask ||
            section.scope!=scope || section.machines!=k.gateMask || !k.mask))return -1;
+        if(excavator && !k.excavatorMask && !rotatorId(spec->id))return -1;
         if(rotatorId(spec->id) && !layout.excavator.rot.mask)return -1;
-        auto existing=locate(rows,n,spec->id);
-        if(existing!=-1)return existing>=0 && defs.first[existing]==&definition?existing:-1;
-        if(loaded && (!check(loaded->current,n) || !check(loaded->defaults,n) ||
-                      !check(loaded->overrides,n)))return -1;
-        auto* rowBuffer=reserve(rows,n,alloc);
-        auto* defBuffer=reserve(defs,n,alloc);
-        auto* active=loaded?reserve(loaded->current,n,alloc):nullptr;
-        auto* defaults=loaded?reserve(loaded->defaults,n,alloc):nullptr;
-        auto* overrides=loaded?reserve(loaded->overrides,n,alloc):nullptr;
-        if(!rowBuffer || !defBuffer || (loaded && (!active || !defaults || !overrides))){
-            if(rowBuffer && rowBuffer!=rows.first)release(rowBuffer);
-            if(defBuffer && defBuffer!=defs.first)release(defBuffer);
-            if(active && active!=loaded->current.first)release(active);
-            if(defaults && defaults!=loaded->defaults.first)release(defaults);
-            if(overrides && overrides!=loaded->overrides.first)release(overrides);
-            return -1;
-        }
         key.str=spec->key;key.size=strlen(key.str);
         definition.keys={&key,&key+1,&key+1};
         // A custom button has kind 0. Leave the stock action/axis dispatch
         // flags clear. The mod reads only this row by index.
         Control row{};
         row.id=spec->id;row.scope=scope;
-        row.machines=haul?k.mask:rotatorId(spec->id)?layout.excavator.rot.mask:0;row.title=spec->title;row.hint=spec->hint;
+        row.machines=haul?k.mask:rotatorId(spec->id)?layout.excavator.rot.mask:
+            excavator?k.excavatorMask:0;
+        row.title=spec->title;row.hint=spec->hint;
         row.section=section.section;row.owner=-1;
-        if(loaded){
-            DeviceSet binding=factoryBinding(*spec);
-            auto* beforeActive=append(loaded->current,active,n,binding);
-            auto* beforeDefaults=append(loaded->defaults,defaults,n,binding);
-            // This moves only the vector headers. Device overrides remain owned
-            // by the new array and keep their original allocated payloads.
-            auto* beforeOverrides=append(loaded->overrides,overrides,n,{});
-            if(beforeActive)release(beforeActive);
-            if(beforeDefaults)release(beforeDefaults);
-            if(beforeOverrides)release(beforeOverrides);
-        }
-        auto* oldDefs=append(defs,defBuffer,n,&definition);
-        auto* oldRows=append(rows,rowBuffer,n,row);
-        if(oldDefs)release(oldDefs);
-        if(oldRows)release(oldRows);
-        return int(n);
+        return registerRow(reg,alloc,release,loaded,row,&definition,factoryBinding(*spec));
     }
 };
 
@@ -251,7 +267,10 @@ struct PollState {
     uint32_t mask[17]{};
     bool prepared[3]{};
     bool valid(unsigned index,uint8_t required=loaderContext)const{
-        if(!context || context!=inputContext(required) || !bindings || !input)return false;
+        return context==inputContext(required) && inRange(index);
+    }
+    bool inRange(unsigned index)const{
+        if(!context || !bindings || !input)return false;
         const auto& current=bindings->current;
         const auto n=(uintptr_t)current.end-(uintptr_t)current.first;
         return current.first && !(n%sizeof(DeviceSet)) && index<n/sizeof(DeviceSet) &&
@@ -260,7 +279,7 @@ struct PollState {
     const Slot* slot(unsigned index,uint8_t device)const{
         return ((Lookup)(game+layout.getSlot))(bindings,int(index),device,uint16_t(0x100|context));
     }
-    float value(const Source& source,uint8_t device){
+    float value(const Source& source,uint8_t device,bool travel=false){
         if(!source.type)return 0.f;
         if(!prepared[device]){
             if(device==0 && read<uintptr_t>(uintptr_t(input)))
@@ -271,7 +290,7 @@ struct PollState {
             }
             prepared[device]=true;
         }
-        return ((Resolve)(game+layout.readSource))(&source,input,0,0,mask,0);
+        return ((Resolve)(game+layout.readSource))(&source,input,travel?1:0,0,mask,travel?1:0);
     }
     bool held(int index,uint8_t required=loaderContext){
         if(index<0 || !valid(unsigned(index),required))return false;

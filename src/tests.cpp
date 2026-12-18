@@ -118,7 +118,7 @@ void checkPageRows(controls::Registry& reg,controls::Bindings* b){
         auto row=reg.rows.first[n+i];
         assert(!strcmp(row.title,i?"Screen Page Next":"Screen Page Previous"));
         assert(!strcmp(row.section,"SWITCHES") && row.scope==layout.keys.excavatorScope);
-        assert(!row.machines && f1Row(row) && !row.axis && !row.kind && pageId(row.id));
+        assert(row.machines==layout.keys.excavatorMask && f1Row(row) && !row.axis && !row.kind && pageId(row.id));
         row.scope=layout.keys.haulerScope;assert(!f1Row(row));
         assert(button.spec->context==excavatorContext && !strcmp(button.key.str,i?"Left Alt + PageDown":"Left Alt + PageUp"));
         if(b){

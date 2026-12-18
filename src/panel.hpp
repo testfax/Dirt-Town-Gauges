@@ -88,7 +88,7 @@ constexpr float loadY=-137.f;
 constexpr float tensX=31.6f,unitsX=44.8f,tenthsX=62.4f;
 template<class Canvas> struct Lettering {
     // The engraved dial uses compact, single-stroke instrument lettering.
-    void letter(char ch,float x,float y,float h,float weight,Color color){
+    static const char* path(char ch){
         const char*s="";
         switch(ch){
             case '1':s="13 30 3A|0A 6A";break;
@@ -143,6 +143,10 @@ template<class Canvas> struct Lettering {
             case 'E':s="60 00 0A 6A|05 55";break;
             case 'T':s="00 60|30 3A";break;
         }
+        return s;
+    }
+    void letter(char ch,float x,float y,float h,float weight,Color color){
+        const char* s=path(ch);
         Point prev={};bool have=false;
         while(*s){
             if(*s=='|'){have=false;++s;continue;}

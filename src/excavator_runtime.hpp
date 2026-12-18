@@ -79,8 +79,9 @@ void pageTick(uintptr_t site,uintptr_t m,DigSwitches& saved,bool entered){
         publishPage(shown);
     }
 }
-volatile LONG mountLog=0,markerLog=0,cabLog=0,problem=0;
+volatile LONG extraMount=0,mountLog=0,markerLog=0,cabLog=0,problem=0;
 Screen cab{};
+char adaptedDepth[24]{};
 using Clip=void(*)(void*,const Point*,const Point*,bool);
 void* oldClip=nullptr;
 bool enlarged=false;
@@ -105,6 +106,7 @@ SRWLOCK targetLock=SRWLOCK_INIT;
 // Both this lookup and the four text calls run on the same synchronous
 // cab texture pass. Capture the actual excavator the game selected.
 uintptr_t identify(uintptr_t site,uintptr_t machine){
+    adaptedDepth[0]=0;
     auto m=((FindMachine)oldSource)(site,machine);
     if(screenReady){
         __try {
@@ -167,7 +169,7 @@ template<int I> void text(void* list,void* font,float size,const Point* pos,Colo
             if(I==3)paintPage(p,pageCab,cab);
             return;
         }
-        paint(p,I,cab,str);
+        paint(p,I,cab,I==1 && adaptedDepth[0]?adaptedDepth:str);
         if(I==3 && !cabLog && !InterlockedExchange(&cabLog,1))
             ml->Log(MOD,"Excavator cab submitted. Depth, tonnage, Depth Perception, inclination and rollover alert.");
     } __except(EXCEPTION_EXECUTE_HANDLER){
@@ -194,7 +196,7 @@ void tick(uintptr_t site,uintptr_t m){
     __try {
         const bool pressed=markerReady && actions[2].pressed();
         auto& p=layout.excavator;
-        if(!stockMachine(game,m,p.table,Equipment::Excavator))m=0;
+        if(!nativeMachine(game,m,p))m=0;
         const bool entered=settings.visit(site,m);
         if(entered){publishSwitch(0);clear();}
         auto& saved=settings.value;
@@ -207,7 +209,7 @@ void tick(uintptr_t site,uintptr_t m){
         }
         const bool enabled=saved.depth;
         if(pressed || entered || (enabled && !enabledMachine()))publishSwitch(enabled?m:0);
-        if(!enabled || !mountLog){clear();return;}
+        if(!enabled || (!mountLog && !extraMount)){clear();return;}
         const auto a=coupled(m,p);
         if(!a.tool){clear();return;}
         if(tips.update(a,p.toolTips)){ground={};rocks={};ground.lastTool=a.tool;}
@@ -240,11 +242,31 @@ void tick(uintptr_t site,uintptr_t m){
 // subscription. Reject all ordinary ranges before tag checks or locking.
 void item(uintptr_t m,Item* draw,unsigned mode){
     ((Finalize)oldItem)(m,draw,mode);
-    if(!markerReady || !draw || draw->rest[0]!=10 || !mountLog)return;
+    if(!markerReady || !draw || draw->rest[0]!=10 || (!mountLog && !extraMount))return;
     __try {
         auto mesh=read<const LiveMesh*>(m+layout.excavator.f.mesh);
         if(!mesh)return;
         const size_t bytes=uintptr_t(mesh->rangeEnd)-uintptr_t(mesh->ranges);
+        // A reskinned native excavator can carry the same marked cab
+        // as a scripted vehicle. The native texture is already drawn.
+        // Suppress the extra surface and reuse only its two ring colors.
+        if(extraMount && bytes>size_t(draw->range)*44 && bytes<=(size_t(draw->range)+hauler::slots)*44){
+            unsigned base=0;
+            if(cabcopy::panel(*mesh,base) && draw->range>=base){
+                bool first=draw->range==base;
+                draw->range=uint16_t(base+cabcopy::Hidden);
+                if(first){
+                    AcquireSRWLockShared(&targetLock);
+                    auto local=target;
+                    ReleaseSRWLockShared(&targetLock);
+                    if(local.machine==m && local.tool && local.tool==read<uintptr_t>(m+layout.excavator.tool)){
+                        draw->range=uint16_t(base+(local.rock?cabcopy::DarkRing:cabcopy::Ring));
+                        draw->pose=local.pose;
+                    }
+                }
+                return;
+            }
+        }
         if(bytes!=(size_t(draw->range)+ring.nr)*44 && bytes!=(size_t(draw->range)+1)*44)return;
         unsigned first=0;
         if(!panel(*mesh,first))return;

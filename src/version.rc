@@ -1,6 +1,6 @@
 1 VERSIONINFO
- FILEVERSION 1,1,0,0
- PRODUCTVERSION 1,1,0,0
+ FILEVERSION 1,1,1,0
+ PRODUCTVERSION 1,1,1,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0
  FILEOS 0x40004L
@@ -11,12 +11,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "DirtTownGauges"
-      VALUE "FileVersion", "1.1.0"
+      VALUE "FileDescription", "DirtTownGauges 1.1.1 (R9350-Native)"
+      VALUE "FileVersion", "1.1.1"
       VALUE "InternalName", "DirtTownGauges"
       VALUE "OriginalFilename", "DirtTownGauges.dll"
       VALUE "ProductName", "DirtTownGauges"
-      VALUE "ProductVersion", "1.1.0"
+      VALUE "ProductVersion", "1.1.1"
     END
   END
   BLOCK "VarFileInfo"

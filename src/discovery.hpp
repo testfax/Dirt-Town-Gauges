@@ -1,6 +1,7 @@
 #pragma once
 #include "image.hpp"
 #include "profile.hpp"
+#include "native_probe.hpp"
 
 namespace bucket::discovery {
 // A short index of literal three-byte prefixes lets all global patterns share
@@ -9,6 +10,7 @@ namespace bucket::discovery {
 struct Query {
     Pattern sig;
     Unique hits{};
+    uint32_t second=0;
     uint8_t next=0;
     uint32_t expected=0;
     Pattern parent;
@@ -39,7 +41,10 @@ template<size_t N> void scan(const Image& im,Query (&q)[N]){
                 if(owner.contains(i,item.sig.n) &&
                    (!item.literal || im.stringAt(im.rodata,r+7+im.u32(r+3),item.literal)) &&
                    (!item.expected || im.target(r)==item.expected) &&
-                   (!item.parent.n || im.at(owner,owner.begin,item.parent)))item.hits.add(r);
+                   (!item.parent.n || im.at(owner,owner.begin,item.parent))){
+                    if(item.hits.first)item.second=item.hits.repeated?0:r;
+                    item.hits.add(r);
+                }
             }
             j=item.next;
         }
@@ -263,6 +268,24 @@ inline bool stockRows(const Image& im,Profile& p,uint32_t dispatch){
        im.u8(rotTurn+9)==k.excavatorScope && im.u8(rotTilt+42)!=im.u8(rotTurn+42) &&
        im.read<uint16_t>(rotTilt+72)==im.read<uint16_t>(rotTurn+72))
         p.excavator.rot.mask=im.read<uint16_t>(rotTilt+72);
+    // Excavators and feeders share an input scope. Confirm the vehicle
+    // bit independently on the excavator's swing and thumb controls.
+    const auto swing=get("excavator.slew",2),thumb=get("excavator.thumb",2);
+    if(p.excavator.switchRow && swing && thumb && im.u8(swing+9)==k.excavatorScope &&
+       im.u8(thumb+9)==k.excavatorScope){
+        const auto mask=im.read<uint16_t>(swing+72);
+        if(mask && !(mask&(mask-1)) && mask==im.read<uint16_t>(thumb+72))k.excavatorMask=mask;
+    }
+    auto travel=[&](const char* id,const char* pos,const char* neg)->uint8_t{
+        auto a=get(id,2);
+        if(!a || !k.excavatorMask || im.u8(a+9)!=k.excavatorScope || im.u8(a+43) ||
+           im.u32(a+44)!=1 || !im.stringAt(im.rodata,im.ptr(a+32),"TRAVEL") ||
+           !im.stringAt(im.rodata,im.ptr(a+80),pos) || !im.stringAt(im.rodata,im.ptr(a+88),neg))return 0;
+        return im.u8(a+42);
+    };
+    k.travel=travel("excavator.travel","forward","reverse");
+    k.steer=travel("excavator.travel_steer","right","left");
+    if(k.travel==k.steer)k.travel=k.steer=0;
     auto arm=get("machines.lift",2),gate=get("machines.tailgate_lock",0,true);
     if(arm && gate && im.u8(arm+9)==im.u8(gate+9)){
         k.haulerScope=im.u8(arm+9);k.hauler=context(k.haulerScope);
@@ -281,7 +304,7 @@ inline Profile discover(const Image& im,CodeOwner ownedByLoader=nullptr,CodeRead
     Profile p{};
     enum {Pose,Mode,ModeAgain,Mass,Hydraulic,Coarse,Mesh,Draw,Init,Menu,Context,Default,Input,F1,
           BladePose,Grains,Density,Volume,Cells,Insert,DrivePush,ExcDepth,ExcMass,BucketWidth,
-          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,ExcPose,Clock,TimeRead,Machine,Catalog,Items,Digits,BedGrains,RockCsv,RockHull,RamStats,SoilRead,RollerPoses,SoilContacts,ContactPoint,FieldTypes,Count};
+          JawPose,ClawGrip,RockMass,RockMap,HaulDraw,HaulLoads,HaulBins,ExcPose,Clock,TimeRead,Machine,Catalog,Items,Digits,BedGrains,RockCsv,RockHull,RamStats,SoilRead,RollerPoses,SoilContacts,ContactPoint,FieldTypes,ScriptParts,ScriptBodies,ScriptRig,ScriptRams,ScriptRead,ScriptNames,ScriptFlow,ScriptParse,ScriptCoarse,Count};
     constexpr char filter[]="4883ec588b416085c0780d31c04883c458c3";
     const auto f1=im.entry(filter);
     Query signatures[]={
@@ -334,7 +357,16 @@ inline Profile discover(const Image& im,CodeOwner ownedByLoader=nullptr,CodeRead
         Query("488b8b........4a8d0cb9c5fe6f4140c4c17e7f8680000000"),
         Query("488b83@488b93@c5fa7eb424........c4e3c922b424........014839c20f84........c4410857f68b0e"),
         Query("4883e8804839c80f84........391075ef837804ff75e9c5fa104850c5f82fcdc5fa58c176dac4e27d196820c4627d194028c4e27d197830"),
-        Query("b80100000083faff74264c8b81@488b81@81e2ffff7f004c29c04839c27312410fb60410f7d0c0e807c3")
+        Query("b80100000083faff74264c8b81@488b81@81e2ffff7f004c29c04839c27312410fb60410f7d0c0e807c3"),
+        Query("488b8424........48894424204c8b86........|e8........8b87........85c00f88........488b86e8120000"),
+        Query("4869c0e0000000490381f8120000c5fe6f4060c5fe7f02"),
+        Query("4c8b91001300004c2b91f812000049b9b76ddbb66ddbb66d"),
+        Query("488b93281d00004c8b44245083f001c5f25fc280be8c00000000440fb64c2448c5ca5ec0c4a17a110402"),
+        Query("c5f957c0488b4108488b88281d0000488b80301d00004829c84863d248c1f8024839c273..c5fa100c91"),
+        Query("534883ec40488b41084c8b02488b5a08488b80e81200004c8b48384c8b58404d29cb0f84........48b8b76ddbb66ddbb66d"),
+        Query("488b93e8120000488b83a813000048639268090000c5fa110490"),
+        Query("488b542450488978084889f14c89004c8b8424........|e8........84c0488b4424480f84........4883b83813000000"),
+        Query("4831ca490fafd04939c275..4c8b8c24........4c8b4424504889f9|e8........84c00f85")
     };
     static_assert(sizeof signatures/sizeof *signatures==Count);
     scan(im,signatures);
@@ -409,6 +441,54 @@ inline Profile discover(const Image& im,CodeOwner ownedByLoader=nullptr,CodeRead
     }
     hook(im,hit(Default),p.defaultSite,p.parseSlot,"4157415641554154555756534881ec........498b284d8b68080fb6f189d7");
     hook(im,hit(Input),p.inputSite,p.collectInputs,"415641554154555756534881ece0000000c5f811b42490000000c5f811bc24a0000000");
+    // Resolve the format 2 seat owner context and the game's output
+    // vector independently. The custom axis gatherer must still build
+    // records of one owner index followed by 32 bounded float channels.
+    if(p.collectInputs && p.menuSite && p.keys.travel && p.keys.steer){
+        const auto menu=im.function(p.menuSite);
+        auto owner=im.find(menu,"4c89f9ba|........48898424........e8........84c00f85");
+        auto gather=im.find(im.function(p.collectInputs),
+            "488d43..c57811c34989f889f248894424204889e9|e8........41837d0003");
+        auto f=im.function(im.target(gather));
+        if(owner && im.u32(owner)==7 && gather && im.u8(gather-18)==0x48 && f &&
+           im.find(f,"488b41504c8b7148") &&
+           im.find(f,"41c74500ffffffff4981c584000000") &&
+           im.find(f,"4189b57cffffff0fb6bc24........4531ff89742428418d5f21") &&
+           im.find(f,"c4817a1144bd804983c7014983ff2075804983c604")){
+            p.keys.modContext=uint8_t(im.u32(owner));p.keys.modOutput=im.u8(gather-18);
+        }
+    }
+    // Two format 2 renderers pass (rig, machine, live mesh, context, list)
+    // to the same parts renderer as the articulated hauler. Verify both
+    // callers and the shared destination before enabling model changes.
+    if(p.hauler.draw && p.excavator.f.mesh){
+        auto& q=signatures[ScriptParts];
+        auto a=q.hits.first,b=q.second;
+        if(a && b && im.function(a).begin!=im.function(b).begin &&
+           im.u32(a-4)==p.excavator.f.mesh && im.u32(b-4)==p.excavator.f.mesh &&
+           im.target(a)==p.hauler.draw && im.target(b)==p.hauler.draw){
+            p.scriptDraw[0]=a;p.scriptDraw[1]=b;p.scriptParts=p.hauler.draw;
+            // The official item parser consumes an in-memory DIGM, with a
+            // separate optional coarse model. Neither goes through the
+            // file-reader calls used for the game's built-in machines.
+            auto site=hit(ScriptParse),lod=hit(ScriptCoarse),parser=im.target(site);
+            auto f=im.function(parser);
+            if(site && parser && lod && p.readCoarse && im.target(lod)==p.readCoarse &&
+               im.function(site).begin==im.function(lod).begin &&
+               im.find(f,"488b69084989cc4889d64c89c34881fd000000010f86") &&
+               im.find(f,"81ff4449474d74") &&
+               im.find(f,"4181f9000400000f87........817c2420000800000f87") &&
+               im.find(f,"488b2e488b5e084c8b6610488906")){
+                p.scriptParseSite=site;p.scriptParse=parser;p.scriptCoarseSite=lod;
+            }
+            p.scriptBodies=hit(ScriptBodies) && hit(ScriptRig);
+            p.scriptRams=hit(ScriptRams) && hit(ScriptRead) && hit(ScriptNames) &&
+                im.find(im.function(hit(ScriptNames)),"4983c1684531d2") &&
+                im.find(im.function(hit(ScriptRams)),"488b93281d000084c0440fb6542450c5ba5fc1c5ca5ec0c4a17a11042a");
+            p.scriptFlow=p.scriptRams && hit(ScriptFlow) && im.function(hit(ScriptFlow)).begin==im.function(hit(ScriptRams)).begin;
+        }
+    }
+    nativeScreen(im,p);
     if(f1)hook(im,hit(F1),p.f1Site,p.f1Filter,filter);
     p.parseSource=im.entry("4157415641554154555756534881ec........4c8b2a4c8b52084189ce4c89c34983fd02");
     p.readSource=im.entry("534883ec30c5e857d20fb641064989ca4989d384c074..3c02");
